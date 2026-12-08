@@ -6,6 +6,12 @@ require_once __DIR__ . '/../models/AccessGuard.php';
 require_once __DIR__ . '/../models/ActivityLog.php';
 require_once __DIR__ . '/../models/SecurityAlert.php';
 
+/**
+ * The admin console's Activity Log tab (/api/access/activity...): the log of
+ * who did what, paged and filtered by action, text and date range, and its
+ * export. Open only
+ * to roles allowed the `activity_log` tab (AccessGuard::requireTab()).
+ */
 final class AccessActivityController
 {
     public function list(): void

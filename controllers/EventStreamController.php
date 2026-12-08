@@ -7,6 +7,13 @@ require_once __DIR__ . '/../core/AppBuild.php';
 require_once __DIR__ . '/../models/AppGuard.php';
 require_once __DIR__ . '/../access/models/Permission.php';
 
+/**
+ * The live update stream (Server-Sent Events) both consoles keep open: new
+ * events from EventBroadcaster as they are published, filtered to what the
+ * signed-in user may see, and the current build id so an open console knows
+ * when new files were uploaded (AppBuild). The number of streams open at
+ * once is limited per user and per address with MySQL named locks.
+ */
 final class EventStreamController
 {
     /**

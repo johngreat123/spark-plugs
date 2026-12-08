@@ -5,6 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../core/Database.php';
 require_once __DIR__ . '/../core/Debug.php';
 require_once __DIR__ . '/../core/SchemaCache.php';
+require_once __DIR__ . '/../core/AppState.php';
 
 /**
  * `plugdetails`, the plug lines by VIN, VFAM and OEM number - `Famline` until
@@ -33,7 +34,7 @@ final class PlugDetailsTable
         }
         self::$checked = true;
         $signature = self::NAME . '-1';
-        if (SchemaCache::get(self::CACHE_KEY, 3600) === $signature) {
+        if (AppState::fresh('table_check:' . self::CACHE_KEY, $signature, 3600)) {
             return;
         }
         try {
@@ -41,7 +42,7 @@ final class PlugDetailsTable
             self::movePermissions($pdo, '5_priv_admin_permissions', 'role');
             self::movePermissions($pdo, '5_priv_admin_user_permissions', 'user_id');
             self::rename($pdo);
-            SchemaCache::put(self::CACHE_KEY, $signature);
+            AppState::put('table_check:' . self::CACHE_KEY, $signature);
         } catch (\Throwable $e) {
             Debug::record(__METHOD__, $e);
         }

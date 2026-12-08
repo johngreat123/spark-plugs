@@ -50,6 +50,28 @@ final class AppState
         }
     }
 
+    /**
+     * True when $key holds exactly $value and was set less than $seconds
+     * ago. Used by the table checks (IncompleteVin, Mayt, PlugDetailsTable,
+     * PlugMaster) to note "this table is up to date" and look again at most
+     * once in $seconds. False when the database cannot be read, so the check
+     * simply runs.
+     */
+    public static function fresh(string $key, string $value, int $seconds): bool
+    {
+        try {
+            $stmt = self::pdo()->prepare(
+                'SELECT 1 FROM `' . self::TABLE . '`
+                  WHERE `k` = :k AND `v` = :v AND `updated_at` > DATE_SUB(NOW(), INTERVAL ' . max(0, $seconds) . ' SECOND)'
+            );
+            $stmt->execute(['k' => $key, 'v' => $value]);
+            return $stmt->fetchColumn() !== false;
+        } catch (\Throwable $e) {
+            error_log('AppState::fresh - ' . $e->getMessage());
+            return false;
+        }
+    }
+
     public static function put(string $key, string $value): void
     {
         try {

@@ -23,8 +23,8 @@ declare(strict_types=1);
  * is used under that earlier name, so the app reads it before the rename is
  * done. Two tables differing only in capitals: the one holding rows is used.
  *
- * The table list is read once and kept a few minutes (SchemaCache), not
- * asked again on every request; code that creates a table calls
+ * The table list is read once per request (SchemaCache keeps it in memory
+ * only, nothing on disk since 2026-12-07); code that creates a table calls
  * forgetTables(), so its new name is used at once.
  */
 require_once __DIR__ . '/SchemaCache.php';

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../core/Database.php';
 require_once __DIR__ . '/../core/Debug.php';
-require_once __DIR__ . '/../core/SchemaCache.php';
+require_once __DIR__ . '/../core/AppState.php';
 require_once __DIR__ . '/VinDetail.php';
 
 /**
@@ -89,7 +89,7 @@ final class IncompleteVin
         }
         self::$tableEnsured = true;
         $signature = md5(self::TABLE . '|v5-soft-delete');
-        if (SchemaCache::get('vin-process-table', 3600) === $signature) {
+        if (AppState::fresh('table_check:vin-process-table', $signature, 3600)) {
             return;
         }
         try {
@@ -136,7 +136,7 @@ final class IncompleteVin
             if (method_exists($this->pdo, 'forgetTables')) {
                 $this->pdo->forgetTables();
             }
-            SchemaCache::put('vin-process-table', $signature);
+            AppState::put('table_check:vin-process-table', $signature);
         } catch (\Throwable $e) {
             Debug::record(__METHOD__, $e);
         }

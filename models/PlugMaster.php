@@ -5,6 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../core/Database.php';
 require_once __DIR__ . '/../core/Debug.php';
 require_once __DIR__ . '/../core/SchemaCache.php';
+require_once __DIR__ . '/../core/AppState.php';
 require_once __DIR__ . '/VinDetail.php';
 require_once __DIR__ . '/LookupLearner.php';
 require_once __DIR__ . '/PlugDetailsTable.php';
@@ -304,7 +305,7 @@ final class PlugMaster
         self::$tablesEnsured = true;
         PlugDetailsTable::ensure($this->db->pdo);
         $signature = md5((string) json_encode([self::COLUMNS, self::DETAIL_COLUMNS, self::RENAMED_COLUMNS, self::DROPPED_COLUMNS, self::AUTOPLUS_TABLE, self::AUTOPLUS_COLUMNS, 'famcopy-1', 'famcase-2', self::AUTOPLUS_FILLED, self::FAMLINE_TABLE, self::PRICE_TABLE]));
-        if (SchemaCache::get('plugmaster-tables', 3600) === $signature) {
+        if (AppState::fresh('table_check:plugmaster-tables', $signature, 3600)) {
             return;
         }
         $cols = [];
@@ -377,7 +378,7 @@ final class PlugMaster
             if (method_exists($pdo, 'forgetTables')) {
                 $pdo->forgetTables();
             }
-            SchemaCache::put('plugmaster-tables', $signature);
+            AppState::put('table_check:plugmaster-tables', $signature);
         } catch (\Throwable $e) {
             Debug::record(__METHOD__, $e);
         }

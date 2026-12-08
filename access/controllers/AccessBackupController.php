@@ -11,6 +11,13 @@ require_once __DIR__ . '/../models/ActivityLog.php';
 require_once __DIR__ . '/../../core/EventBroadcaster.php';
 require_once __DIR__ . '/../models/SecurityAlert.php';
 
+/**
+ * The admin console's Backup tab: run a database backup (at once, or in
+ * steps that can be cancelled), list, download and delete the backups kept,
+ * and set the automatic schedules. Open only to roles allowed the `backup` tab; every change needs
+ * the console's CSRF token, is written to the Activity Log and announced on
+ * the event stream.
+ */
 final class AccessBackupController
 {
     public function run(): void

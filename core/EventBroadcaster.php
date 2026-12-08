@@ -4,6 +4,12 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/Database.php';
 
+/**
+ * Publishes the events the consoles show live (a record saved, a backup
+ * finished, a security alert) and hands them to EventStreamController. The
+ * events are rows in the database, read back by id; nothing is kept in a
+ * file or cache (2026-12-07).
+ */
 final class EventBroadcaster
 {
     /**

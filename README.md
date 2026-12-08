@@ -223,6 +223,9 @@ Saving or duplicating a record broadcasts an SSE event to the other open session
 ### 9. Cross-Environment Support
 - `TablePdo` lets the same code run on Windows XAMPP (lowercase table names) and on case-sensitive Linux hosting (GoDaddy, Avesthost) whatever case a table is written in (`3V_supplementary`, `3P_plugmaster`, …). `information_schema` lookups compare names with `LOWER()`.
 - Nothing is cached (2026-12-07): no `storage/cache/` files, no APCu, nothing in the server's temp folder; `SchemaCache` lasts one request.
+- The table checks (`IncompleteVin`, `Mayt`, `PlugDetailsTable`, `PlugMaster`) note "up to date" in `5_priv_app_state` (`AppState::fresh()`) and look again at most once an hour (2026-12-08).
+- After an upload, `core/DeployRefresh.php` resets OPcache and purges LiteSpeed's stored pages once, when it finds a new `deploy-manifest.json` (2026-12-07).
+- Apref (Create and Edit) shows only Cross Ref No, AF Part No, Cross Ref Brand, Pro Brand and Plug Type; Personnel, Transaction Date, Data Source and Note are filled in behind the scenes (`DataSheet::SHEETS['apref']['only']`, 2026-12-08).
 - `APP_BASE_PATH` lets the app run from a sub-folder or from the domain root.
 - `Debug` turns PHP failures on API routes into JSON. With `APP_DEBUG=1` the details are shown in the browser console. Turn it off in production.
 

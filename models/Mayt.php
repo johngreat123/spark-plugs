@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../core/Database.php';
 require_once __DIR__ . '/../core/Debug.php';
-require_once __DIR__ . '/../core/SchemaCache.php';
+require_once __DIR__ . '/../core/AppState.php';
 require_once __DIR__ . '/VinDetail.php';
 require_once __DIR__ . '/SuppLink.php';
 
@@ -78,7 +78,7 @@ final class Mayt
         }
         self::$tableEnsured = true;
         $signature = md5((string) json_encode([self::TABLE, self::COLUMNS]));
-        if (SchemaCache::get('mayt-table', 3600) === $signature) {
+        if (AppState::fresh('table_check:mayt-table', $signature, 3600)) {
             return;
         }
         $pdo = $this->db->pdo;
@@ -112,7 +112,7 @@ final class Mayt
             if (method_exists($pdo, 'forgetTables')) {
                 $pdo->forgetTables();
             }
-            SchemaCache::put('mayt-table', $signature);
+            AppState::put('table_check:mayt-table', $signature);
         } catch (\Throwable $e) {
             Debug::record(__METHOD__, $e);
         }
