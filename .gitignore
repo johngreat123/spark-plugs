@@ -39,3 +39,6 @@ Thumbs.db
 desktop.ini
 *.swp
 *~
+
+# Full technical reference: kept on this PC, not on GitHub
+DOCUMENTATION.md
