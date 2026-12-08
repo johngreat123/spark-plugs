@@ -18,7 +18,7 @@ declare(strict_types=1);
  * this PC's storage/sessions, storage/events.json and storage/cache are
  * cleared before zipping, and the build stops if any storage file got in),
  * doc/, database/, scripts/ (rotate-keys.php excepted), .git, editor folders,
- * archives, the README.
+ * archives, README.md and DOCUMENTATION.md.
  *
  * Stops, writing nothing, when an included folder holds something that looks
  * like a secret (a private key, a stray .env) or a file over 8 MB.

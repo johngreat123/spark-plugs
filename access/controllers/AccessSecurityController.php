@@ -203,7 +203,7 @@ final class AccessSecurityController
         $envPath = Env::path();
         if (Env::insideApp()) {
             $add('env_location', '.env location', $live ? 'bad' : 'warn',
-                'core/.env is inside the site folder. Move it to atl_private/.env one folder above the site (or set ATL_ENV_FILE) - see README, Security.');
+                'core/.env is inside the site folder. Move it to atl_private/.env one folder above the site (or set ATL_ENV_FILE) - see DOCUMENTATION.md, Security.');
         } else {
             $add('env_location', '.env location', 'ok', 'Outside the web root.');
         }
@@ -251,7 +251,7 @@ final class AccessSecurityController
         $integ = IntegrityCheck::status();
         $at = isset($integ['checked_at']) ? strtotime((string) $integ['checked_at']) : 0;
         $add('integrity', 'File integrity', !$at ? 'warn' : (!empty($integ['ok']) ? ($integ['via'] === 'cron' && time() - $at < 3600 ? 'ok' : 'warn') : 'bad'),
-            !$at ? 'Never checked. Add the cron line (README, Security) or press Check now.'
+            !$at ? 'Never checked. Add the cron line (DOCUMENTATION.md, Security) or press Check now.'
                 : (!empty($integ['ok']) ? 'No changes at ' . $integ['checked_at'] . ($integ['via'] === 'cron' ? ' (cron).' : ' (by hand; the cron has not run in the last hour).')
                     : 'Findings at ' . $integ['checked_at'] . (empty($integ['manifest']) ? ': no deploy-manifest.json.' : '.')));
 

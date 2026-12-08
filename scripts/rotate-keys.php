@@ -54,7 +54,7 @@ Env::load($envPath);
 $say = static function (string $s): void { fwrite(STDOUT, $s . "\n"); };
 $die = static function (string $s): never { fwrite(STDERR, "STOPPED: {$s}\nNothing was changed.\n"); exit(1); };
 
-$say('.env: ' . $envPath . (Env::insideApp() ? '  (inside the site folder: move it, see README > Security)' : ''));
+$say('.env: ' . $envPath . (Env::insideApp() ? '  (inside the site folder: move it, see DOCUMENTATION.md > Security)' : ''));
 $say($apply ? 'Mode: APPLY' : 'Mode: dry run (add --apply to rotate)');
 $say('');
 
@@ -114,7 +114,7 @@ $backups = [];
 if ($doBackup) {
     $files = glob(rtrim(BackupCrypt::dir(), '/\\') . '/*.enc') ?: [];
     if ($oldBackup === null) {
-        $say('BACKUP_ENC_KEY: not set' . ($files ? ' but ' . count($files) . ' sealed backup(s) exist: they need the key they were sealed with.' : '; backups are plain. Nothing to rotate (set one: README > Security).'));
+        $say('BACKUP_ENC_KEY: not set' . ($files ? ' but ' . count($files) . ' sealed backup(s) exist: they need the key they were sealed with.' : '; backups are plain. Nothing to rotate (set one: DOCUMENTATION.md > Security).'));
         $doBackup = false;
     } else {
         foreach ($files as $f) {
