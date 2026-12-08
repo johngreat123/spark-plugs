@@ -1,0 +1,41 @@
+# Secrets: the database password and the keys. Never on GitHub.
+.env
+*.env
+.env.*
+config/.env
+core/.env
+*.pem
+*.key
+*.p12
+*.pfx
+.htpasswd
+
+# Database dumps, backups and data scripts: real records (users, VINs, prices).
+*.sql
+!access/migration.sql
+*.sqlite
+*.sqlite3
+*.db
+doc/
+# storage/ holds sessions, backups and uploads; only its lock file goes.
+storage/*
+!storage/.htaccess
+
+# Builds, logs, archives
+*.zip
+*.tar
+*.gz
+*.7z
+*.rar
+*.log
+err.log
+
+# Editors and OS
+.claude/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~

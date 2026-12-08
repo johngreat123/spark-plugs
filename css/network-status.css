@@ -1,0 +1,71 @@
+/* Online / offline banner — see network-status.js.
+ *
+ * A pill fixed at the top centre of every page, over everything (modals and
+ * toasts included), so it is seen whatever screen is open. It slides in and
+ * out rather than taking space, so no page layout moves when it shows.
+ */
+.net-status{
+  position:fixed;
+  top:12px;
+  left:50%;
+  z-index:2147483000;
+  display:flex;
+  align-items:flex-start;
+  gap:10px;
+  box-sizing:border-box;
+  width:max-content;
+  max-width:calc(100% - 32px);
+  padding:10px 10px 10px 14px;
+  border-radius:12px;
+  color:#FFFFFF;
+  font:500 13px/1.4 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  box-shadow:0 10px 30px rgba(16,12,8,0.22), 0 2px 6px rgba(16,12,8,0.12);
+  transform:translate(-50%, calc(-100% - 24px));
+  opacity:0;
+  visibility:hidden;
+  transition:transform .28s ease, opacity .28s ease, visibility 0s linear .28s;
+}
+.net-status.is-shown{
+  transform:translate(-50%, 0);
+  opacity:1;
+  visibility:visible;
+  transition:transform .28s ease, opacity .28s ease, visibility 0s;
+}
+.net-status--offline{ background:#B42318; }
+.net-status--online{ background:#067647; }
+
+.net-status__icon{
+  flex:none;
+  width:18px;
+  height:18px;
+  margin-top:1px;
+}
+.net-status__text{ display:flex; flex-direction:column; min-width:0; }
+.net-status__title{ font-weight:600; }
+.net-status__detail{ opacity:.9; font-weight:400; }
+
+.net-status__close{
+  flex:none;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  width:24px;
+  height:24px;
+  margin-left:4px;
+  padding:0;
+  border:0;
+  border-radius:6px;
+  background:transparent;
+  color:inherit;
+  font:inherit;
+  font-size:18px;
+  line-height:1;
+  cursor:pointer;
+  opacity:.8;
+}
+.net-status__close:hover{ opacity:1; background:rgba(255,255,255,0.16); }
+.net-status__close:focus-visible{ outline:2px solid #FFFFFF; outline-offset:1px; }
+
+@media (prefers-reduced-motion: reduce){
+  .net-status, .net-status.is-shown{ transition:none; }
+}

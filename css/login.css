@@ -1,0 +1,273 @@
+:root{
+  /* One percent of the screen's width / height, through ui-scale.js' zoom
+     (see --vw / --vh in index1.css). */
+  --vw:calc(1vw / var(--ui-scale, 1));
+  --vh:calc(1vh / var(--ui-scale, 1));
+}
+
+/* Sign-in page.
+ *
+ * This file exists because the page used to get its entire layout from
+ * https://cdn.tailwindcss.com. That is a render-blocking request to a third
+ * party, and when it fails - offline, or with the CDN blocked - none of the
+ * utility classes resolve and the page falls back to unstyled HTML: a bare
+ * heading, two naked inputs and a button stacked against a white background.
+ * The one screen a user has to get through before they can do anything was
+ * also the one screen that could not survive losing the network.
+ *
+ * So the handful of utilities this page actually used are written out here,
+ * as the named parts of the page rather than as a utility framework. It is
+ * ~200 lines against a ~400KB CDN script, it is served from the same host as
+ * everything else, and it works with no network at all.
+ */
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  min-height: calc(100 * var(--vh));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  color: #2d3326;
+  background:
+    radial-gradient(900px 600px at 12% -10%, rgba(219,227,204,0.9), transparent 60%),
+    radial-gradient(800px 600px at 100% 110%, rgba(234,240,220,0.9), transparent 55%),
+    #f4f7ec;
+}
+
+.login-shell { width: 100%; max-width: 440px; }
+
+.glass-card {
+  padding: 40px;
+  border-radius: 18px;
+  background: rgba(255,255,255,0.55);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  border: 1px solid rgba(45,51,38,0.10);
+  box-shadow: 0 24px 60px -20px rgba(45,51,38,0.20), inset 0 1px 0 rgba(255,255,255,0.6);
+}
+@media (min-width: 640px) { .glass-card { padding: 46px; } }
+
+.brand-mark {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 26px;
+  font-weight: 700;
+  font-size: 16px;
+  color: #2d3326;
+  background: linear-gradient(145deg, #c3d19e, #8a9a6b);
+  box-shadow: 0 8px 20px -6px rgba(138,154,107,0.55);
+}
+
+.login-title {
+  margin: 0 0 6px;
+  font-size: 25px;
+  font-weight: 600;
+  color: #2d3326;
+}
+
+.login-sub {
+  margin: 0 0 30px;
+  font-size: 15.5px;
+  color: #5a6350;
+}
+
+.login-alert {
+  margin-bottom: 20px;
+  padding: 12px 16px;
+  border-radius: 8px;
+  font-size: 14px;
+  border: 1px solid rgba(217,72,63,0.25);
+  background: rgba(217,72,63,0.08);
+  color: #a5352c;
+}
+
+.login-form { display: flex; flex-direction: column; gap: 16px; }
+
+.field-label {
+  display: block;
+  margin-bottom: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #5a6350;
+}
+
+.field-input {
+  width: 100%;
+  padding: 13px 16px;
+  font-size: 15.5px;
+  font-family: inherit;
+  color: #2d3326;
+  border-radius: 9px;
+  background: rgba(255,255,255,0.55);
+  border: 1px solid rgba(45,51,38,0.14);
+  transition: border-color .18s ease, box-shadow .18s ease, background .18s ease;
+}
+.field-input:focus {
+  outline: none;
+  border-color: #8a9a6b;
+  box-shadow: 0 0 0 3px rgba(138,154,107,0.25);
+  background: rgba(255,255,255,0.85);
+}
+
+.field-input-wrap { position: relative; }
+.field-input-wrap .field-input { padding-right: 44px; }
+.eye-btn {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #5a6350;
+  cursor: pointer;
+  transition: background .15s ease, color .15s ease;
+}
+.eye-btn:hover { background: rgba(45,51,38,0.08); color: #2d3326; }
+.eye-btn svg { display: block; }
+
+.btn-signin {
+  width: 100%;
+  margin-top: 10px;
+  padding: 13px 16px;
+  border: 0;
+  border-radius: 9px;
+  font-family: inherit;
+  font-size: 15.5px;
+  font-weight: 600;
+  color: #2d3326;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  background: linear-gradient(145deg, #c3d19e, #8a9a6b);
+  box-shadow: 0 10px 26px -10px rgba(138,154,107,0.6);
+  transition: transform .18s ease, box-shadow .18s ease, filter .18s ease;
+}
+.btn-signin:hover:not(:disabled) { transform: translateY(-2px); }
+.btn-signin:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(138,154,107,0.45);
+}
+
+/* Spinner shown on the sign-in button while the (deliberately held) POST is
+   in flight. Two-tone ring, sized to sit level with the button label. */
+.btn-spinner {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  border: 2px solid rgba(45,51,38,0.30);
+  border-top-color: #2d3326;
+  animation: btn-spin .7s linear infinite;
+}
+.btn-spinner[hidden] { display: none; }
+
+@keyframes btn-spin { to { transform: rotate(360deg); } }
+
+.login-foot {
+  margin: 26px 0 0;
+  text-align: center;
+  font-size: 12.5px;
+  color: #8b937f;
+}
+
+/* ---------------------------------------------------------------- signed in
+ *
+ * The moment between a sign-in going through and the console opening
+ * (views/signed-in.php).
+ */
+.signed-in-card { text-align: center; animation: net-in .28s ease both; }
+.signed-in-check {
+  width: 58px;
+  height: 58px;
+  margin: 0 auto 22px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: linear-gradient(145deg, #7fb069, #4f8a3c);
+  box-shadow: 0 10px 24px -8px rgba(79,138,60,0.55);
+  animation: signed-in-pop .42s cubic-bezier(.2,.9,.3,1.3) both;
+}
+.signed-in-card .login-sub { margin-bottom: 22px; }
+.signed-in-next {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  color: #5a6350;
+}
+.signed-in-card .login-foot a { color: #4f6b33; font-weight: 600; }
+
+@keyframes signed-in-pop { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: none; } }
+
+/* ---------------------------------------------------------------- offline
+ *
+ * The note above the form when Sign in was pressed and the server did not
+ * answer (see views/login.php). Being offline as such is the shared banner's
+ * job (network-status.css); on a local machine signing in works without it.
+ */
+.net-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 20px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  border: 1px solid rgba(180,83,9,0.28);
+  background: rgba(234,179,8,0.13);
+  color: #7c4a06;
+  animation: net-in .28s ease both;
+}
+.net-banner[hidden] { display: none; }
+
+.net-banner .net-dot {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #b45309;
+  box-shadow: 0 0 0 3px rgba(180,83,9,0.18);
+  animation: net-pulse 1.8s ease-in-out infinite;
+}
+
+.net-banner strong { font-weight: 600; }
+
+@keyframes net-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@keyframes net-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+
+/* An offline sign-in button is not disabled because it is broken; it is
+   disabled because there is nothing on the other end of it yet. */
+.btn-signin:disabled {
+  cursor: not-allowed;
+  filter: grayscale(0.55);
+  opacity: .72;
+  box-shadow: none;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .net-banner, .net-banner .net-dot, .signed-in-card, .signed-in-check { animation: none; }
+  .btn-signin:hover:not(:disabled) { transform: none; }
+  .btn-spinner { animation-duration: 1.4s; }
+}

@@ -1,0 +1,30 @@
+# storage/ - backups, uploads, caches, the event file (2026-12-07).
+# Nothing here is ever served, and no script here ever runs, even where the
+# root .htaccess's rewrite rules are missing (no mod_rewrite). The app reads
+# and writes these files itself; downloads go through index.php routes.
+
+<IfModule mod_authz_core.c>
+    Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+</IfModule>
+
+Options -Indexes -ExecCGI
+
+# PHP never runs here: an uploaded .php cannot become a web shell.
+<IfModule mod_php.c>
+    php_flag engine off
+</IfModule>
+<IfModule mod_php7.c>
+    php_flag engine off
+</IfModule>
+<IfModule mod_mime.c>
+    RemoveHandler .php .phtml .php3 .php4 .php5 .php7 .php8 .phar .pht .phps .cgi .pl .py .sh
+    RemoveType .php .phtml .php3 .php4 .php5 .php7 .php8 .phar .pht .phps
+</IfModule>
+<FilesMatch "(?i)\.(php\d?|phtml|phar|pht|phps|cgi|pl|py|sh)$">
+    SetHandler none
+    ForceType text/plain
+</FilesMatch>

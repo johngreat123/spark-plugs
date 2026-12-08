@@ -1,0 +1,137 @@
+/* Admin console design tokens — the one place every colour is defined.
+ *
+ * Light is the default; dark is html[data-theme="dark"]. "System" is resolved
+ * in access-console.js (it sets data-theme from prefers-color-scheme and
+ * follows it), so only these two blocks exist.
+ *
+ * The second half maps the older variable names access.css still reads
+ * (--bg-0, --teal, --text-0, ...) onto these, so every screen takes the new
+ * palette without each rule being rewritten. Contrast of every text /
+ * background pair here is checked by scripts/check-contrast.js.
+ */
+:root{
+  color-scheme: light;
+
+  /* --- palette ---------------------------------------------------- */
+  --c-base:        #F3F6F9;
+  --c-text:        #0F1720;
+  --c-text-2:      #3E4C59;
+  --c-text-3:      #566370;     /* the lightest text allowed */
+  --c-brand:       #0E7C66;
+  --c-brand-2:     #0F7F86;
+  --c-on-brand:    #FFFFFF;
+  --c-info:        #1F5FD6;
+  --c-success:     #117A47;
+  --c-warning:     #A15C07;
+  --c-danger:      #C42B1C;
+  --c-dev:         #6D28D9;
+  --c-dev-bg:      #EDE9FE;
+
+  /* tints for pills / alerts (text on these uses the full colour above) */
+  --c-info-bg:     #E6EEFC;
+  --c-success-bg:  #EDF8F1;
+  --c-warning-bg:  #FDF0DC;
+  --c-danger-bg:   #FCE8E6;
+  --c-brand-bg:    #EAF6F3;
+  --c-neutral-bg:  #E9EEF3;
+
+  /* --- surfaces ----------------------------------------------------- */
+  --glass:         rgba(255,255,255,0.62);
+  --glass-strong:  rgba(255,255,255,0.80);
+  --glass-border:  rgba(255,255,255,0.55);
+  --glass-hi:      inset 0 1px 0 rgba(255,255,255,0.60);
+  --glass-shadow:  0 8px 32px rgba(15,30,45,0.10);
+  --glass-blur:    blur(18px) saturate(160%);
+  --solid:         rgba(255,255,255,0.92);
+  --solid-2:       #F7F9FB;     /* table head, zebra */
+  --hairline:      rgba(15,23,32,0.10);
+  --hairline-2:    rgba(15,23,32,0.06);
+  --hover:         rgba(14,124,102,0.06);
+  --selected:      rgba(14,124,102,0.10);
+  --overlay:       rgba(10,16,24,0.38);
+  --field:         #FFFFFF;
+  --field-line:    rgba(15,23,32,0.28);
+
+  /* the gradient mesh behind everything */
+  --mesh-1: rgba(14,124,102,0.12);
+  --mesh-2: rgba(31,95,214,0.09);
+  --mesh-3: rgba(124,58,237,0.07);
+
+  /* --- type, shape, motion ------------------------------------------- */
+  --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  --fs-28: 28px; --fs-22: 22px; --fs-18: 18px; --fs-15: 15px; --fs-14: 14px; --fs-13: 13px;
+  --r-panel: 18px; --r-card: 14px; --r-ctl: 10px; --r-pill: 999px;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --t-fast: 120ms; --t-1: 160ms; --t-2: 200ms; --t-3: 220ms;
+  --row-h: 44px;
+  --focus: 0 0 0 2px var(--c-base), 0 0 0 4px var(--c-brand);
+  --side-w: 264px;
+  --side-w-collapsed: 72px;
+}
+
+:root[data-theme="dark"]{
+  color-scheme: dark;
+  --c-base:        #0B1018;
+  --c-text:        #EEF2F6;
+  --c-text-2:      #B8C2CC;
+  --c-text-3:      #8F9BA8;
+  --c-brand:       #34D3A6;
+  --c-brand-2:     #4FD8C4;
+  --c-on-brand:    #0B1018;
+  --c-info:        #6FA2FF;
+  --c-success:     #43D17F;
+  --c-warning:     #F5B54A;
+  --c-danger:      #FF6B5E;
+  --c-dev:         #C4B5FD;
+  --c-dev-bg:      rgba(109,40,217,0.25);
+  --c-info-bg:     rgba(111,162,255,0.14);
+  --c-success-bg:  rgba(67,209,127,0.14);
+  --c-warning-bg:  rgba(245,181,74,0.14);
+  --c-danger-bg:   rgba(255,107,94,0.14);
+  --c-brand-bg:    rgba(52,211,166,0.14);
+  --c-neutral-bg:  rgba(255,255,255,0.08);
+
+  --glass:         rgba(22,28,38,0.58);
+  --glass-strong:  rgba(22,28,38,0.80);
+  --glass-border:  rgba(255,255,255,0.08);
+  --glass-hi:      inset 0 1px 0 rgba(255,255,255,0.06);
+  --glass-shadow:  0 8px 32px rgba(0,0,0,0.45);
+  --solid:         rgba(18,23,31,0.92);
+  --solid-2:       #151C26;
+  --hairline:      rgba(255,255,255,0.10);
+  --hairline-2:    rgba(255,255,255,0.06);
+  --hover:         rgba(52,211,166,0.07);
+  --selected:      rgba(52,211,166,0.12);
+  --overlay:       rgba(0,0,0,0.55);
+  --field:         #111821;
+  --field-line:    rgba(255,255,255,0.22);
+  --mesh-1: rgba(31,184,154,0.18);
+  --mesh-2: rgba(53,96,200,0.20);
+  --mesh-3: rgba(124,58,237,0.14);
+}
+
+/* --- the older names, now read from the palette ----------------------- */
+:root, :root[data-theme="dark"]{
+  --bg-0: var(--c-base);
+  --bg-1: var(--solid);
+  --panel: var(--glass);
+  --panel-strong: var(--glass-strong);
+  --border: var(--hairline);
+  --border-soft: var(--hairline-2);
+  --copper: var(--c-brand);
+  --copper-bright: var(--c-brand-2);
+  --teal: var(--c-brand);
+  --text-0: var(--c-text);
+  --text-1: var(--c-text-2);
+  --text-2: var(--c-text-3);
+  --field-bg: var(--field);
+  --field-border: var(--field-line);
+  --field-border-focus: var(--c-brand);
+  --text-placeholder: var(--c-text-3);
+  --danger: var(--c-danger);
+  --radius: var(--r-card);
+  --table-head-bg: var(--solid-2);
+  --done: var(--c-success);
+  --done-bg: var(--c-success-bg);
+}

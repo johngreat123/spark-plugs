@@ -1,0 +1,199 @@
+# =========================================================
+# Front controller rewrite rules
+# =========================================================
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Directories that hold nothing a page loads, refused before anything else.
+    #
+    # This has to come first. The next rule hands any real file straight to the
+    # client and ends rewrite processing with [L], so a deny placed after it
+    # never runs — which is exactly how doc/guide.pdf stayed downloadable.
+    #
+    # storage/ is the app's own working area, vendor/ is Composer's tree (medoo
+    # is server-side only, nothing in it is fetched by the browser), and doc/ is
+    # the developer guide.
+    # database/ (SQL dumps and live updates) and scripts/ (developer tools)
+    # added 2026-12-03 - also caught by the allowlist below; kept here so they
+    # are refused by name too.
+    RewriteRule ^(storage|vendor|doc|database|scripts)(/|$) - [F,L]
+
+    # Dotfiles and dot-folders that are not here (/.env, /.git/config) go to
+    # index.php, whose trap-URL check (core/ThreatGuard.php) logs and bans
+    # whoever asks; real ones (.htaccess, .gitignore) are refused below.
+    # (2026-12-07)
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule (^|/)\. index.php [L]
+
+    # access/ is a real directory but has no index.php of its own — it's the
+    # admin console's asset/PHP tree, not a page. Left to the "serve real
+    # directories directly" rule below, a bare /access request would hit
+    # Apache's own directory handling instead: mod_dir 301s it to /access/
+    # first (still bypassing the front controller, since that redirect fires
+    # from cached directory info before any *internal* rewrite here gets a
+    # chance to change the target), and /access/ then 403s, since there's no
+    # DirectoryIndex there and Options -Indexes forbids a listing. An
+    # explicit external redirect (R flag) short-circuits before mod_dir's
+    # check runs, landing on the admin login the way /access is meant to.
+    #
+    # Built from REQUEST_URI rather than a relative substitution: on Windows
+    # Apache, a relative RewriteRule target combined with R resolves against
+    # the filesystem path (leaking "C:/xampp/htdocs/..." into the Location
+    # header) instead of the URL path. %1 captures whatever sits in front of
+    # "/access" in the real request URL — "" at the domain root, "/atl"
+    # here, something else once this is deployed — so the redirect lands on
+    # the right host's /access/login wherever this app is served from.
+    RewriteCond %{REQUEST_URI} ^(.*)/access/?$
+    RewriteRule ^access/?$ %1/access/login [R=302,L]
+
+    # ---- Nothing is downloadable except what a page loads (user, 2026-12-03:
+    # "restrict download of all files and folders") ----
+    #
+    # Allow-list, not deny-list. Before this, any real file was handed out
+    # unless its extension was on the deny list further down, so a file of a
+    # type nobody thought of (a .txt, .csv, .xlsx, .zip, .pdf, a licence
+    # file) was downloadable by anyone who guessed its name. Now:
+    #
+    #  1. index.php, the front controller, is the only script that runs.
+    #  2. A browser asset - stylesheet, script, image, font - is served, and
+    #     only from the folders pages load them from.
+    #  3. Every other real file, and every real folder, is refused (403).
+    #  4. Anything that is not a real file is a page or API route and goes to
+    #     index.php, which checks the session and the permissions as before.
+    #
+    # Downloads the app itself makes (database backup, CSV/PDF exports) come
+    # from index.php routes, not from files, so they still work - and still
+    # need a signed-in user with the right permission.
+    RewriteRule ^index\.php$ - [L]
+
+    RewriteCond %{REQUEST_FILENAME} -f
+    RewriteRule ^(?:css|js|images|fonts|lib|access/css|access/js)/(?:[^/]+/)*[^/]+\.(?:css|js|png|jpe?g|gif|svg|webp|ico|woff2?)$ - [NC,L]
+
+    RewriteCond %{REQUEST_FILENAME} -f [OR]
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteRule ^. - [F,L]
+
+    # Everything else is routed through the front controller
+    RewriteRule ^(.*)$ index.php [QSA,L]
+</IfModule>
+
+Options -Indexes
+ServerSignature Off
+
+# A file is only ever read as the type it is served as - a script or image
+# can't be passed off as something else.
+# Security headers (2026-12-07) for what Apache serves itself (scripts,
+# styles, images); index.php sends the same, and the Content Security
+# Policy, for every page and API answer (core/SecurityHeaders.php).
+# "set", not "always set": it replaces the copy PHP sends instead of adding a
+# second one (PHP's headers are in the same table as "set").
+<IfModule mod_headers.c>
+    Header set X-Content-Type-Options "nosniff"
+    Header set X-Frame-Options "DENY"
+    Header set Referrer-Policy "strict-origin-when-cross-origin"
+    Header set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+    Header set Cross-Origin-Opener-Policy "same-origin"
+    Header unset X-Powered-By
+    Header always unset X-Powered-By
+    # Strict-Transport-Security is sent by index.php on HTTPS only
+    # (core/SecurityHeaders.php). The "expr=" form that was here is not
+    # understood by LiteSpeed (the live host) - removed 2026-12-07.
+</IfModule>
+
+# ---- No caching (user, 2026-12-07: "nothing should save in cache") ----
+# Scripts, stylesheets, images and fonts are not kept by the browser or by
+# the host's LiteSpeed cache: every page load fetches them again. (Until
+# 2026-12-07 a versioned script or stylesheet was kept for a year.) Pages and
+# API answers get the same from index.php (core/SecurityHeaders.php).
+<IfModule mod_headers.c>
+    <FilesMatch "(?i)\.(css|js|png|jpe?g|gif|svg|webp|ico|woff2?)$">
+        Header set Cache-Control "no-store, private"
+        Header set X-LiteSpeed-Cache-Control "no-cache"
+    </FilesMatch>
+</IfModule>
+# Text sent compressed where the server can: workflow-console.js goes from
+# 1.4 MB to about a quarter of that. The live event stream is never
+# compressed (it must reach the page as it is written).
+<IfModule mod_deflate.c>
+    <IfModule mod_filter.c>
+        AddOutputFilterByType DEFLATE text/html text/css text/plain text/javascript application/javascript application/json image/svg+xml
+    </IfModule>
+</IfModule>
+
+# The console's fonts (fonts/*.woff2) — served locally so it works offline.
+# Declared here because older hosting Apache builds don't know the type.
+<IfModule mod_mime.c>
+    AddType font/woff2 .woff2
+</IfModule>
+
+# The way in is index.php and only index.php. Pinned rather than left to the
+# server's default list, which on this stack would fall through to index.html —
+# an old prototype of the sign-in page that is denied below.
+DirectoryIndex index.php
+
+
+# =========================================================
+# What may be fetched over HTTP
+# =========================================================
+# controllers/, core/, models/ and views/ carry their own "Require all denied"
+# and are already unreachable. This file covers what is left in the web root,
+# where the rewrite rules above hand any real file straight to the client.
+#
+# The rule is deny-by-extension rather than deny-by-name: a new .sql dump or a
+# stray .bak dropped in the root is covered the day it lands, whereas a list of
+# filenames only covers the files someone remembered to add to it.
+#
+# Deliberately NOT denied, because the browser has to load them: index.php (the
+# front controller), *.css, *.js, images/. Those are the product's public face;
+# the front-end source is readable by anyone with dev tools open regardless of
+# what this file says, so denying it would cost the app and protect nothing.
+
+# ---- Source, data and configuration ----------------------------------------
+# Schema dumps, backups, logs, editor leftovers, dependency manifests and the
+# version-control and environment files that describe how this is deployed.
+#
+# .html/.htm is in the list because every page this app serves is rendered by a
+# view through index.php — the only .html left in the web root are prototypes
+# that were superseded and never cleared out, and they still carry the markup
+# of the screens they were drafts of.
+# With mod_rewrite (every host this runs on) the rewrite rules at the top
+# already refuse every real file except index.php and the page assets, so
+# nothing more is needed here, and a name that is not on disk (/.env,
+# /backup.sql, /wp-login.php) still reaches index.php, where the trap-URL
+# check (core/ThreatGuard.php) logs it.
+#
+# 2026-12-07: the <If "-f ..."> blocks that stood here were removed - the
+# live host runs LiteSpeed, which answered every request with 403
+# ("Access to this resource on the server is denied!") because of them.
+# Refuse-by-name below is only the fallback for a server without mod_rewrite.
+<IfModule !mod_rewrite.c>
+    <FilesMatch "(?i)(\.(sql|sqlite|sqlite3|db|log|ini|conf|config|env|yml|yaml|lock|json|md|sh|bat|ps1|bak|backup|old|orig|save|swp|swo|tmp|dist|inc|tpl|twig|phtml|html|htm|pem|key|crt|csr|p12|pfx|zip|tar|gz|tgz|7z|rar)$|^\.|~$|^(_|test|tmp|temp|scratch|debug|phpinfo))">
+        <IfModule mod_authz_core.c>
+            Require all denied
+        </IfModule>
+        <IfModule !mod_authz_core.c>
+            Order allow,deny
+            Deny from all
+        </IfModule>
+    </FilesMatch>
+    <FilesMatch "(?i)^(?!index\.php$).*\.php$">
+        <IfModule mod_authz_core.c>
+            Require all denied
+        </IfModule>
+        <IfModule !mod_authz_core.c>
+            Order allow,deny
+            Deny from all
+        </IfModule>
+    </FilesMatch>
+</IfModule>
+# (storage/, vendor/ and doc/ are refused at the top of this file, before the
+#  rewrite that would otherwise serve them as real files.)
+
+# ---- Downloads ---------------------------------------------------------------
+# There used to be a "Header unset Content-Disposition" here. Static files
+# never send that header, so it only ever hit the app's own downloads — the
+# database backup and the CSV export — stripping the filename they set, and
+# the browser saved them without their .sql / .csv extension. Both endpoints
+# already require an admin session with access to that tab, so nothing
+# is lost by letting them name their files.
