@@ -13427,8 +13427,10 @@
     // server writes it with the record (user, 2026-11-24).
     vinyear: 'VIN Year'
   };
-  // Edit: the automatic boxes that can be typed over (PlugMaster::MANUAL_FIELDS).
-  // Each typed one is kept as typed until another plug is picked.
+  // Create and Edit: the automatic boxes that can be typed over
+  // (PlugMaster::MANUAL_FIELDS; user, 2026-12-08: "even when it auto
+  // populates the user can type in the inputs"). Each typed one is kept as
+  // typed until another plug is picked.
   const PM_MANUAL = PM_READONLY;
   const PM_FROM_SUPP = ['vehiclemake', 'model', 'vfam', 'vfamlen', 'vfamref', 'proqty', 'partgenfr', 'partgento'];
   const PM_TEXTAREAS = ['comment', 'note'];
@@ -16163,9 +16165,8 @@
         control = '<input type="text" id="pmc-f-' + k + '" class="field-auto" readonly tabindex="-1"'
           + ' title="VIN Year, from the vehicle’s Supplementary record">';
       } else if (!isDup && k === 'stock') {
-        // Create: read-only like the others until Manual is chosen.
-        control = '<select id="pmc-f-stock"' + (isEdit ? '' : ' class="field-auto" disabled tabindex="-1"') + '><option value=""></option><option value="Yes">Yes</option><option value="No">No</option></select>';
-      } else if (isEdit && PM_MANUAL.indexOf(k) !== -1) {
+        control = '<select id="pmc-f-stock"><option value=""></option><option value="Yes">Yes</option><option value="No">No</option></select>';
+      } else if (!isDup && PM_MANUAL.indexOf(k) !== -1) {
         control = '<input type="text" id="pmc-f-' + k + '" maxlength="100" autocomplete="off" spellcheck="false">';
       } else if (PM_READONLY.indexOf(k) !== -1) {
         control = '<input type="text" id="pmc-f-' + k + '" class="field-auto" readonly tabindex="-1">';
@@ -16191,7 +16192,7 @@
       // under VIN / VFAM: plugdetails, then the apref boxes (the former Stage 3).
       const split = s.n === PM_PLUG_STAGE;
       const rightSide = ['vin2', 'vfam2'].concat(PM_AUTOPLUS, PM_AUTO);
-      const autoNote = '<span data-pm-autonote>' + (isEdit ? 'can be changed' : 'read-only') + '</span>';
+      const autoNote = '<span data-pm-autonote>can be changed</span>';
       s.fields.forEach(function (k) {
         const side = !split ? '' : rightSide.indexOf(k) !== -1 ? 'right' : 'left';
         if (k === 'crossrefno') grid += '<div class="pm-oem-used pm-left" id="pmc-oem-used" aria-live="polite" hidden></div>';
@@ -16454,9 +16455,10 @@
       if (wrap && PM_FROM_SUPP.indexOf(wrap.id.slice(9)) !== -1) wrap.classList.remove('pm-auto');
       if (e.target.id === 'pmc-f-vfam') syncVfamlen();
       if (isEdit) editTyped(e.target);
+      else if (isCreate) markTyped(e.target);
       if (hand) handTyped(e.target);
-      // AF Part No typed (Edit, or Create's Manual): its price, fetched.
-      if ((isEdit || hand) && (e.target.id === 'pmc-f-afpartno' || (e.target.id === 'pmc-f-probrand' && read('afpartno')))) afPriceSoon();
+      // AF Part No typed (Create or Edit): its price, fetched.
+      if (!isDup && (e.target.id === 'pmc-f-afpartno' || (e.target.id === 'pmc-f-probrand' && read('afpartno')))) afPriceSoon();
       changed(stageOf(e.target));
     });
     // ---- Price from a typed AF Part No (user, 2026-12-07: "when I enter the
@@ -16475,7 +16477,8 @@
     }
     function priceIsOurs(){
       const cur = read('price');
-      return isEdit ? !typed.price : (cur === '' || cur === afPriceAuto);
+      if (typed.price) return false;
+      return isEdit || cur === '' || cur === afPriceAuto;
     }
     async function afPrice(){
       const af = pmCode(read('afpartno'));
@@ -16498,7 +16501,7 @@
         afPriceAuto = price;
       }
       // An empty Pro Brand takes the one the price is listed under (as the save does).
-      if (d.found && !read('probrand') && !(isEdit && typed.probrand)) { write('probrand', d.probrand || ''); markAuto('probrand', !!d.probrand); }
+      if (d.found && !read('probrand') && !typed.probrand) { write('probrand', d.probrand || ''); markAuto('probrand', !!d.probrand); }
       setApNote(d.found
         ? 'Price of <strong>' + esc(af) + '</strong>: <strong>' + esc(price) + '</strong>'
           + (d.probrand ? ' (' + esc(d.probrand) + (d.effectivedate ? ', from ' + esc(String(d.effectivedate).slice(0, 10)) : '') + ')' : '')
@@ -16507,18 +16510,23 @@
       changed(PM_AUTOPLUS_STAGE);
     }
     root.addEventListener('change', function (e) {
-      if (isEdit && e.target.id === 'pmc-f-stock') editTyped(e.target);
+      if (e.target.id === 'pmc-f-stock') { if (isEdit) editTyped(e.target); else if (isCreate) markTyped(e.target); }
       changed(stageOf(e.target));
     });
     // Edit: an automatic box typed over keeps what was typed; the VIN and VFAM
     // are the same in both stages.
+    // Create and Edit: an automatic box typed over keeps what was typed
+    // until another plug is picked (plugRepicked()).
+    function markTyped(el){
+      const k = String(el.id || '').replace(/^pmc-f-/, '');
+      if (PM_MANUAL.indexOf(k) === -1) return;
+      typed[k] = true;
+      markAuto(k, false);
+      if (k === 'oemno') showOemUsed();
+    }
     function editTyped(el){
       const k = String(el.id || '').replace(/^pmc-f-/, '');
-      if (PM_MANUAL.indexOf(k) !== -1) {
-        typed[k] = true;
-        markAuto(k, false);
-        if (k === 'oemno') showOemUsed();
-      }
+      markTyped(el);
       const pair = { vin: 'vin2', vin2: 'vin', vfam: 'vfam2', vfam2: 'vfam' }[k];
       const other = pair ? $('#pmc-f-' + pair) : null;
       if (!other) return;
@@ -16931,14 +16939,8 @@
       root.classList.toggle('pm-hand', on);
       oemQ.setAttribute('role', on ? 'textbox' : 'combobox');
       if (!isCreate) return;
-      PM_AUTO.concat(PM_AUTOPLUS).forEach(function (k) {
-        const el = $('#pmc-f-' + k);
-        if (!el) return;
-        if (el.tagName === 'SELECT') el.disabled = !on; else { el.readOnly = !on; if (on) el.maxLength = 100; }
-        el.tabIndex = on ? 0 : -1;
-        el.classList.toggle('field-auto', !on);
-      });
-      root.querySelectorAll('[data-pm-autonote]').forEach(function (el) { el.textContent = on ? 'type them in' : 'read-only'; });
+      // The boxes can always be typed in (PM_MANUAL); only the heading changes.
+      root.querySelectorAll('[data-pm-autonote]').forEach(function (el) { el.textContent = on ? 'type them in' : 'can be changed'; });
     }
     function startHand(quiet){
       closeSuggest();
@@ -18333,6 +18335,9 @@
         if (sync) payload.sync = sync;
         if (n === PM_PLUG_STAGE && repickFam) fields.repick = 1;
         if (n === PM_PLUG_STAGE && repickAp) fields.repick_ap = 1;
+      } else if (isCreate && typedNow.length) {
+        // Create: the automatic boxes typed over, saved as typed.
+        payload.typed = typedNow;
       }
       const out = await pmPost('/api/plugmaster/save-stage', payload);
       busy[n] = false;
@@ -18363,7 +18368,8 @@
         });
         if (n === 1 && out.record.plugfamref) write('plugfamref', out.record.plugfamref);
         if (n === 1) { yearOnFile = pmOwnYear(out.record); putYear(yearOnFile, true, out.record.vinyear_from ? out.record.vinyear : ''); }
-        typedNow.forEach(function (k) { delete typed[k]; });
+        // Create keeps them marked, so saving the stage again keeps them too.
+        if (isEdit) typedNow.forEach(function (k) { delete typed[k]; });
         if (n === PM_PLUG_STAGE) { repickFam = false; repickAp = false; }
         saved[n] = snapshot(n);
       } else {

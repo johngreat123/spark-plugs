@@ -2357,6 +2357,9 @@ final class PlugMaster
      * one is picked again ($data's repick: plugdetails', repick_ap: apref's).
      * The MANUAL_FIELDS it names were typed over: each keeps what was typed.
      *
+     * $typed: the same on Create (user, 2026-12-08): the automatic boxes the
+     * user typed over, kept as typed whatever plugdetails or apref says.
+     *
      * $data's by_hand: Stage 2's Lookup Type Manual (user, 2026-11-24), on
      * Create and Edit - the Cross Ref No and every plug box are typed, and
      * saved as typed: neither plugdetails nor apref is asked. An empty Stock
@@ -2365,11 +2368,14 @@ final class PlugMaster
      * @param array<string, mixed> $data
      * @param array<string, mixed>|null $current
      * @param list<string>|null $manual
+     * @param list<string> $typed
      * @return array{fields: array<string, string>, error: string|null}
      */
-    public function prepare(array $data, ?array $current = null, ?array $manual = null): array
+    public function prepare(array $data, ?array $current = null, ?array $manual = null, array $typed = []): array
     {
         $keep = $manual !== null && $current !== null;
+        // The automatic boxes typed over: Edit's $manual, or Create's $typed.
+        $over = $keep ? array_values($manual) : array_values($typed);
         $f = [];
         foreach (self::COLUMNS as $c) {
             if (!array_key_exists($c, $data)) {
@@ -2522,8 +2528,8 @@ final class PlugMaster
             }
         }
 
-        // Typed over on Edit: kept as typed, whatever plugdetails or apref says.
-        foreach ($keep ? array_intersect(self::MANUAL_FIELDS, $manual) : [] as $c) {
+        // Typed over on Create or Edit: kept as typed, whatever plugdetails or apref says.
+        foreach (array_intersect(self::MANUAL_FIELDS, $over) as $c) {
             if (!array_key_exists($c, $data)) {
                 continue;
             }
@@ -2541,11 +2547,11 @@ final class PlugMaster
         // Part No, e.g. BDPR5F-11, automatically fetch the price"): its own
         // price, not the one apref's AF Part No has - unless Price was typed
         // too. One the price history does not list leaves Price empty.
-        $typedAf = $keep && in_array('afpartno', $manual, true) && array_key_exists('afpartno', $data);
-        if ($typedAf && !in_array('price', $manual, true)) {
+        $typedAf = in_array('afpartno', $over, true) && array_key_exists('afpartno', $data);
+        if ($typedAf && !in_array('price', $over, true)) {
             $p = ($f['afpartno'] ?? '') !== '' ? $this->priceFor((string) $f['afpartno'], (string) ($f['probrand'] ?? '')) : null;
             $f['price'] = $p['price'] ?? '';
-            if ($p !== null && trim((string) ($f['probrand'] ?? '')) === '' && !in_array('probrand', $manual, true)) {
+            if ($p !== null && trim((string) ($f['probrand'] ?? '')) === '' && !in_array('probrand', $over, true)) {
                 $f['probrand'] = $p['probrand'];
             }
         }
@@ -2649,11 +2655,14 @@ final class PlugMaster
      * The record and the ticked ones are written together, or none of them;
      * one changed by someone else since it was listed is left and reported.
      *
+     * $typed (Create only): the automatic boxes typed over (prepare()).
+     *
      * @param array<string, mixed> $data
      * @param array{manual?: list<string>, sync?: array<string, mixed>, supp_ok?: bool}|null $edit
+     * @param list<string> $typed
      * @return array{ok: bool, id: int|null, created: bool, record: array<string, mixed>|null, error: string|null, existing?: array<int, array<string, mixed>>, synced?: array<string, mixed>}
      */
-    public function saveStage(int $stage, int $id, array $data, string $user = '', ?array $edit = null): array
+    public function saveStage(int $stage, int $id, array $data, string $user = '', ?array $edit = null, array $typed = []): array
     {
         $fail = static fn (string $msg, array $existing = []): array => ['ok' => false, 'id' => null, 'created' => false, 'record' => null, 'error' => $msg]
             + ($existing ? ['existing' => $existing] : []);
@@ -2690,7 +2699,7 @@ final class PlugMaster
         }
 
         $edit = $current === null ? null : $edit;
-        $prep = $this->prepare($mine, $current, $edit === null ? null : array_values((array) ($edit['manual'] ?? [])));
+        $prep = $this->prepare($mine, $current, $edit === null ? null : array_values((array) ($edit['manual'] ?? [])), $edit === null ? $typed : []);
         if ($prep['error'] !== null) {
             return $fail($prep['error']);
         }

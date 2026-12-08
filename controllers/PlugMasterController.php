@@ -264,7 +264,7 @@ final class PlugMasterController
             'manual'  => $this->typedNames($input['typed'] ?? []),
             'sync'    => is_array($input['sync'] ?? null) ? $input['sync'] : [],
             'supp_ok' => $this->maySupplementary(),
-        ]);
+        ], $isEdit ? [] : $this->typedNames($input['typed'] ?? []));
         if (!$res['ok']) {
             $this->refuse($res);
         }
