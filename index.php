@@ -71,6 +71,7 @@ require_once __DIR__ . '/controllers/DataSheetController.php';
 require_once __DIR__ . '/controllers/ActivityController.php';
 require_once __DIR__ . '/controllers/AccountController.php';
 require_once __DIR__ . '/controllers/NotificationController.php';
+require_once __DIR__ . '/controllers/VehicleController.php';
 require_once __DIR__ . '/access/controllers/AccessController.php';
 require_once __DIR__ . '/access/controllers/AccessTableController.php';
 require_once __DIR__ . '/access/controllers/AccessPermissionController.php';
@@ -117,7 +118,7 @@ if (str_starts_with($route, '/api/')) {
 // tab's parallel requests are not queued one behind another, and refuse a
 // write that lacks the CSRF header — see AppGuard::releaseSessionAfterAuth()
 // and AppGuard::requireCsrfOnWrite().
-foreach (['/api/vin/', '/api/trim/', '/api/prefixes/', '/api/supplementary/', '/api/catego/', '/api/activity/', '/api/vehicle/', '/api/plugmaster/', '/api/mayt/', '/api/incomplete/', '/api/sheet/', '/api/notifications/'] as $dataApi) {
+foreach (['/api/vin/', '/api/trim/', '/api/prefixes/', '/api/supplementary/', '/api/catego/', '/api/activity/', '/api/vehicle/', '/api/plugmaster/', '/api/mayt/', '/api/incomplete/', '/api/sheet/', '/api/notifications/', '/api/vehicles'] as $dataApi) {
     if (str_starts_with($route, $dataApi)) {
         AppGuard::releaseSessionAfterAuth();
         AppGuard::requireCsrfOnWrite();
@@ -139,6 +140,12 @@ StepUp::guard($route);
 // backup schedule is carried on in the background (access/models/BackupTrigger.php).
 require_once __DIR__ . '/access/models/BackupTrigger.php';
 BackupTrigger::watch($route);
+
+// REST: /api/vehicles, /api/vehicles/{id}, /api/vehicles/{id}/plugs|mayt
+// (controllers/VehicleController.php).
+if ($route === '/api/vehicles' || str_starts_with($route, '/api/vehicles/')) {
+    (new VehicleController())->dispatch(trim(substr($route, strlen('/api/vehicles')), '/'));
+}
 
 switch ($route) {
     case '/':
