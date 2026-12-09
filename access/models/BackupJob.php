@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../../core/Database.php';
 require_once __DIR__ . '/TableRegistry.php';
+require_once __DIR__ . '/InterfaceCrypt.php';
 
 /**
  * A backup done in steps, so it can show its progress (the Backup tab's bar,
@@ -22,6 +23,12 @@ require_once __DIR__ . '/TableRegistry.php';
  *         first. Secrets are left out: password / 2FA columns, and the
  *         sessions, recovery-code and password-history tables;
  *   both  the two, from one read of the data.
+ *
+ * Password (2026-12-09): every backup is one ZIP, AES-256 encrypted with
+ * the password given when it starts (or the schedule's): <base>.sql.zip,
+ * <base>.xlsx.zip or <base>.sql-xlsx.zip. While the job runs the password
+ * sits in its state file encrypted (InterfaceCrypt), and is gone when it
+ * ends. The server does not keep it: without it the ZIP cannot be opened.
  *
  * Rows are read by primary key (WHERE id > last), so a long table costs the
  * same per step from start to end. Steps are separate requests, so a backup
@@ -76,10 +83,19 @@ final class BackupJob
      *
      * @return array<string, mixed> the job's state
      */
-    public static function start(string $format, string $by, string $tag = ''): array
+    public static function start(string $format, string $by, string $tag = '', string $password = ''): array
     {
         if (!in_array($format, self::FORMATS, true)) {
             throw new InvalidArgumentException('Unknown backup format.');
+        }
+        if ($password === '') {
+            throw new InvalidArgumentException('A backup needs a password for its ZIP.');
+        }
+        if (!self::zipSupported()) {
+            throw new RuntimeException('This server\'s PHP cannot make AES-encrypted ZIP files (the zip extension with libzip 1.2 or newer is needed).');
+        }
+        if (!InterfaceCrypt::ready()) {
+            throw new RuntimeException('Set APP_ENC_KEY (or IFACE_ENC_KEY) in core/.env, so the password can be held encrypted while the backup runs.');
         }
         // Said now, not after the whole backup has been read.
         if (!is_writable(self::backupDir())) {
@@ -96,6 +112,9 @@ final class BackupJob
             $name = (string) $name;
             if (!preg_match('/^[A-Za-z0-9_]+$/', $name)) {
                 continue;   // a name this file could not quote safely
+            }
+            if (preg_match('/^zz_(iface|bk)/i', $name)) {
+                continue;   // copies set aside by a cleanup or a restore, not live data
             }
             $rows = (int) $pdo->query('SELECT COUNT(*) FROM `' . $name . '`')->fetchColumn();
             $tables[] = [
@@ -129,6 +148,7 @@ final class BackupJob
             'sheets'     => [],         // [file, name] for the workbook
             'phase'      => 'rows',     // rows -> finish -> done
             'files'      => [],
+            'pass'       => InterfaceCrypt::encrypt($password),
         ];
         $old = umask(0);
         $made = @mkdir(self::jobsDir() . '/' . $id, 0777, true);
@@ -197,9 +217,9 @@ final class BackupJob
     }
 
     /** Every step of a new job at once (the scheduler). @return array<string, mixed> */
-    public static function runToEnd(string $format, string $by, string $tag = ''): array
+    public static function runToEnd(string $format, string $by, string $tag, string $password): array
     {
-        $state = self::start($format, $by, $tag);
+        $state = self::start($format, $by, $tag, $password);
         try {
             while ($state['phase'] !== 'done') {
                 $state = self::step($state['id'], 30.0);
@@ -209,6 +229,13 @@ final class BackupJob
             throw $e;
         }
         return $state;
+    }
+
+    /** A job's progress without changing it, or null. @return array<string, mixed>|null */
+    public static function peek(string $id): ?array
+    {
+        $state = self::load($id);
+        return $state === null ? null : self::progress($state);
     }
 
     public static function cancel(string $id): void
@@ -449,23 +476,98 @@ final class BackupJob
     {
         $id = $state['id'];
         $dir = self::backupDir();
+        $password = InterfaceCrypt::decrypt($state['pass'] ?? null);
+        if ($password === null || $password === '') {
+            throw new RuntimeException('The backup password could not be read back; start the backup again.');
+        }
+        $inside = [];
         if (self::wantsSql($state)) {
             self::append($id, 'dump.sql', "SET FOREIGN_KEY_CHECKS = 1;\n-- End of backup.\n");
-            $file = $state['base'] . '.sql';
-            if (!@rename(self::jobPath($id, 'dump.sql'), $dir . '/' . $file)) {
-                throw new RuntimeException('The .sql file could not be moved into storage/backups.');
-            }
-            // Encrypted at rest when BACKUP_ENC_KEY is set (BackupCrypt).
-            $state['files'][] = basename(BackupCrypt::seal($dir . '/' . $file));
+            $inside[$state['base'] . '.sql'] = self::jobPath($id, 'dump.sql');
         }
         if (self::wantsXlsx($state)) {
-            $file = $state['base'] . '.xlsx';
-            self::buildWorkbook($state, $dir . '/' . $file);
-            $state['files'][] = basename(BackupCrypt::seal($dir . '/' . $file));
+            self::buildWorkbook($state, self::jobPath($id, 'book.xlsx'));
+            $inside[$state['base'] . '.xlsx'] = self::jobPath($id, 'book.xlsx');
         }
+        $file = $state['base'] . '.' . ($state['format'] === 'both' ? 'sql-xlsx' : $state['format']) . '.zip';
+        self::zipEncrypted($dir . '/' . $file, $inside, $password);
+        // Also sealed at rest when BACKUP_ENC_KEY is set (BackupCrypt).
+        $state['files'][] = basename(BackupCrypt::seal($dir . '/' . $file));
+        unset($state['pass']);
         $state['phase'] = 'done';
         $state['units'] = $state['total'];
         self::removeDir(self::jobsDir() . '/' . $id);
+    }
+
+    public static function zipSupported(): bool
+    {
+        return class_exists('ZipArchive') && defined('ZipArchive::EM_AES_256')
+            && method_exists('ZipArchive', 'setEncryptionName');
+    }
+
+    /**
+     * Packs $inside (name in the ZIP => file on disk) into $target, every
+     * entry AES-256 encrypted with $password, then opens it again with the
+     * password and checks every entry against its source (SHA-256) before
+     * it counts. A ZIP that fails is removed.
+     *
+     * @param array<string, string> $inside
+     */
+    public static function zipEncrypted(string $target, array $inside, string $password): void
+    {
+        if (!self::zipSupported()) {
+            throw new RuntimeException('This server\'s PHP cannot make AES-encrypted ZIP files.');
+        }
+        $part = $target . '.part';
+        @unlink($part);
+        $zip = new ZipArchive();
+        if ($zip->open($part, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+            throw new RuntimeException('The backup ZIP could not be made in storage/backups.');
+        }
+        $ok = true;
+        foreach ($inside as $name => $path) {
+            if (!$zip->addFile($path, $name) || !$zip->setEncryptionName($name, ZipArchive::EM_AES_256, $password)) {
+                $ok = false;
+                break;
+            }
+        }
+        if (!$ok || !$zip->close()) {
+            @unlink($part);
+            throw new RuntimeException('The backup ZIP could not be written (is the disk full?).');
+        }
+        $check = new ZipArchive();
+        try {
+            if ($check->open($part) !== true || $check->numFiles !== count($inside) || !$check->setPassword($password)) {
+                throw new RuntimeException('The backup ZIP could not be opened again to check it.');
+            }
+            foreach ($inside as $name => $path) {
+                $in = $check->getStream($name);
+                if ($in === false) {
+                    throw new RuntimeException("\"{$name}\" is missing from the backup ZIP.");
+                }
+                $h = hash_init('sha256');
+                while (!feof($in)) {
+                    $piece = fread($in, 1048576);
+                    if ($piece === false) {
+                        break;
+                    }
+                    hash_update($h, $piece);
+                }
+                fclose($in);
+                if (!hash_equals((string) hash_file('sha256', $path), hash_final($h))) {
+                    throw new RuntimeException("\"{$name}\" did not come out of the backup ZIP as it went in.");
+                }
+            }
+            $check->close();
+        } catch (Throwable $e) {
+            @unlink($part);
+            throw $e;
+        }
+        @unlink($target);
+        if (!@rename($part, $target)) {
+            @unlink($part);
+            throw new RuntimeException('The backup ZIP could not be saved in storage/backups.');
+        }
     }
 
     /** @param array<string, mixed> $state */

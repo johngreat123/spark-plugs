@@ -21,8 +21,12 @@ final class BackupService
         return BackupCrypt::dir();
     }
 
-    /** A backup's file name: .sql or .xlsx, sealed ones ending .enc. */
-    public const NAME = '/^[A-Za-z0-9_\-]+\.(sql|xlsx)(\.enc)?$/';
+    /**
+     * A backup's file name: a password ZIP <base>.sql.zip / .xlsx.zip /
+     * .sql-xlsx.zip (2026-12-09), or an older plain .sql / .xlsx; sealed
+     * ones end .enc.
+     */
+    public const NAME = '/^[A-Za-z0-9_\-]+\.(sql|xlsx|sql-xlsx)(\.zip)?(\.enc)?$/';
 
     private static function mysqldumpAvailable(): bool
     {
@@ -60,8 +64,12 @@ final class BackupService
     /**
      * @return array{ok: bool, file: string|null, method: string, message: string}
      */
-    public static function run(): array
+    public static function run(string $password): array
     {
+        require_once __DIR__ . '/BackupJob.php';
+        if ($password === '' || !BackupJob::zipSupported()) {
+            return ['ok' => false, 'file' => null, 'method' => 'none', 'message' => $password === '' ? 'A backup needs a password for its ZIP.' : 'This server cannot make AES-encrypted ZIP files.'];
+        }
         $creds = Database::credentials();
         $dir = self::storageDir();
         $filename = $creds['database'] . '_' . date('Ymd_His') . '.sql';
@@ -70,7 +78,13 @@ final class BackupService
         if (self::mysqldumpAvailable()) {
             $ok = self::runMysqldump($creds, $filePath);
             if ($ok) {
-                $filename = basename(BackupCrypt::seal($filePath));
+                try {
+                    $zipPath = $dir . '/' . substr($filename, 0, -4) . '.sql.zip';
+                    BackupJob::zipEncrypted($zipPath, [$filename => $filePath], $password);
+                } finally {
+                    @unlink($filePath);
+                }
+                $filename = basename(BackupCrypt::seal($zipPath));
                 return ['ok' => true, 'file' => $filename, 'method' => 'mysqldump', 'message' => 'Backup completed via mysqldump.'];
             }
             @unlink($filePath);
@@ -80,7 +94,7 @@ final class BackupService
         // tables the admin console lists).
         try {
             require_once __DIR__ . '/BackupJob.php';
-            $state = BackupJob::runToEnd('sql', (string) ($_SESSION['user']['username'] ?? 'system'));
+            $state = BackupJob::runToEnd('sql', (string) ($_SESSION['user']['username'] ?? 'system'), '', $password);
             return ['ok' => true, 'file' => $state['files'][0], 'method' => 'php-native', 'message' => 'Backup completed via PHP-native export.'];
         } catch (\Throwable $e) {
             error_log('BackupService::run — ' . $e->getMessage());
@@ -264,9 +278,10 @@ final class BackupService
                 'created_at'   => date('Y-m-d H:i:s', filemtime($full) ?: time()),
                 'method'       => $meta['method'],
                 'triggered_by' => $meta['triggered_by'],
-                'type'         => str_contains($f, '.xlsx') ? 'xlsx' : 'sql',
+                'type'         => str_contains($f, '.sql-xlsx') ? 'both' : (str_contains($f, '.xlsx') ? 'xlsx' : 'sql'),
+                'locked'       => str_contains($f, '.zip'),
                 'encrypted'    => str_ends_with($f, '.enc'),
-                'schedule_id'  => preg_match('/_auto(\d+)\.(sql|xlsx)(\.enc)?$/', $f, $m) ? (int) $m[1] : null,
+                'schedule_id'  => preg_match('/_auto(\d+)\.(sql|xlsx|sql-xlsx)(\.zip)?(\.enc)?$/', $f, $m) ? (int) $m[1] : null,
             ];
         }
 

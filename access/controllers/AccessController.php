@@ -144,7 +144,9 @@ final class AccessController
 
         self::maybeRunSchemaHealthCheck();
 
-        $staticTabs = ['activity_log', 'permissions', 'backup'];
+        // Backup (2026-12-09) is not a menu item of its own any more: its
+        // pages are sub-tabs of the Interface Manager (below).
+        $staticTabs = ['activity_log', 'permissions'];
         $candidates = Permission::adminTabCandidates();
         $permitted = Permission::permittedTabs($role, $candidates, $userId);
         $permittedSet = array_flip($permitted);
@@ -163,6 +165,19 @@ final class AccessController
         // Security (2026-12-07): app_feature:security_monitor.
         if (AccessSecurityController::allowed($user)) {
             $tabs[] = ['key' => AccessSecurityController::TAB, 'label' => 'Security', 'kind' => 'static'];
+        }
+        // Interface Manager (2026-12-09): app_feature:interface_manager.
+        // Its sub-tabs: Interfaces (app_feature:interface_manager), and Backup
+        // Manager, Scheduler Manager and Monitoring (the `backup` permission).
+        $sections = [];
+        if (AccessInterfaceController::allowed($user)) {
+            $sections[] = 'interfaces';
+        }
+        if (isset($permittedSet['backup'])) {
+            array_push($sections, 'backup', 'scheduler', 'monitor');
+        }
+        if ($sections !== []) {
+            $tabs[] = ['key' => AccessInterfaceController::TAB, 'label' => 'Interface Manager', 'kind' => 'static', 'sections' => $sections];
         }
         foreach (TableRegistry::listTables() as $t) {
             $key = 'db_table:' . $t['name'];

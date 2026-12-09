@@ -34,6 +34,13 @@ final class EventStreamController
      */
     private const DATA_TABLES = ['3v_supplementary', '3p_plugmaster', 'prefixes', 'vehicleprices', '5_plugdetails', '3p_priceshistory', '3v_mayt', '5_vin_process_tracking', 'plugdetails', 'apref', 'oems'];
 
+    /** A backup's news: shown in the admin console only. @param array<string, mixed> $ev */
+    private static function isBackupEvent(string $type, array $ev): bool
+    {
+        $action = (string) ($ev['payload']['action'] ?? '');
+        return $type === 'admin_backup_complete' || str_starts_with($action, 'backup');
+    }
+
     /**
      * Handle Server-Sent Events (SSE) stream.
      */
@@ -49,6 +56,10 @@ final class EventStreamController
             'activity_log',
             isset($user['id']) ? (int) $user['id'] : null
         );
+
+        // Backup news (2026-12-09) goes only to the admin console's stream
+        // (?console=admin): the business screens never show backups.
+        $adminConsole = (string) ($_GET['console'] ?? '') === 'admin';
 
         // Close session write lock immediately to prevent blocking concurrent PHP requests
         if (session_status() === PHP_SESSION_ACTIVE) {
@@ -151,6 +162,9 @@ final class EventStreamController
                     continue;
                 }
                 if (!$seesAdminEvents && !in_array($type, self::PUBLIC_TYPES, true)) {
+                    continue;
+                }
+                if (!$adminConsole && self::isBackupEvent($type, $ev)) {
                     continue;
                 }
 

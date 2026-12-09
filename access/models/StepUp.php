@@ -37,6 +37,11 @@ final class StepUp
         '/api/access/backup/download'        => '*',
         '/api/access/backup/schedule-save'   => 'POST',
         '/api/access/backup/schedule-delete' => 'POST',
+        '/api/access/backup/restore-upload'  => 'POST',
+        '/api/access/backup/restore-inspect' => 'POST',
+        '/api/access/backup/restore'         => 'POST',
+        '/api/access/backup/restore-undo'    => 'POST',
+        '/api/access/backup/restore-purge'   => 'POST',
         // Exports
         '/api/access/tables/export-csv'      => '*',
         '/api/access/activity/export'        => '*',
@@ -70,6 +75,17 @@ final class StepUp
         '/api/access/security/untrust'           => 'POST',
         '/api/access/security/integrity-baseline' => 'POST',
         '/api/access/security/recommend-policy'  => 'POST',
+        // Interface Manager (2026-12-09): every change, and a backup's download.
+        '/api/access/interfaces/save-mapping'    => 'POST',
+        '/api/access/interfaces/backup'          => 'POST',
+        '/api/access/interfaces/download'        => '*',
+        '/api/access/interfaces/submit'          => 'POST',
+        '/api/access/interfaces/process'         => 'POST',
+        '/api/access/interfaces/cancel'          => 'POST',
+        '/api/access/interfaces/undo'            => 'POST',
+        '/api/access/interfaces/purge'           => 'POST',
+        '/api/access/interfaces/restore-upload'  => 'POST',
+        '/api/access/interfaces/restore'         => 'POST',
     ];
 
     /** A dry run sent with ?dry=1 / {"dry": true} only checks rows; it changes nothing. */

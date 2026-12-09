@@ -515,3 +515,20 @@ html.fx-reduced *, html.fx-reduced *::before, html.fx-reduced *::after{
 .access-tab-btn, .access-tab-list, .access-tab-search-wrap{ font:inherit; }
 .access-icon-toggle{ display:inline-flex; align-items:center; justify-content:center; }
 .access-tab-empty{ padding:12px; font-size:13px; color:var(--c-text-3); }
+
+/* Menu search (access-console.js wireNavSearch, 2026-12-09) */
+.acc-nav-search{ flex:0 0 auto; padding:0 2px 6px; }
+.acc-nav-search-box{
+  display:flex; align-items:center; gap:8px; height:40px; padding:0 10px 0 13px;
+  border:1px solid var(--hairline); border-radius:12px; background:var(--solid); color:var(--c-text-3); cursor:text;
+  transition:border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+.acc-nav-search-box:focus-within{ border-color:var(--c-brand); box-shadow:0 0 0 3px var(--c-brand-bg); color:var(--c-brand); }
+.acc-nav-search-box .acc-ic{ flex:0 0 18px; }
+.acc-nav-search-box input{ flex:1 1 auto; min-width:0; border:0; outline:0; background:transparent; font-size:var(--fs-14); color:var(--c-text); }
+.acc-nav-search-box input::-webkit-search-cancel-button{ display:none; }
+.acc-nav-search-clear{ flex:0 0 auto; border:0; background:transparent; color:var(--c-text-3); cursor:pointer; font-size:12px; padding:4px; border-radius:6px; }
+.acc-nav-search-clear:hover{ color:var(--c-text); background:var(--hover); }
+.acc-nav-noresult{ padding:10px 12px 0; font-size:13px; color:var(--c-text-3); }
+html.nav-collapsed .acc-nav-search-box{ width:44px; padding:0 0 0 12px; cursor:pointer; }
+html.nav-collapsed .acc-nav-search-box input, html.nav-collapsed .acc-nav-search-clear, html.nav-collapsed .acc-nav-noresult{ display:none; }

@@ -79,6 +79,7 @@ require_once __DIR__ . '/access/controllers/AccessActivityController.php';
 require_once __DIR__ . '/access/controllers/AccessNotificationController.php';
 require_once __DIR__ . '/access/controllers/AccessSchemaController.php';
 require_once __DIR__ . '/access/controllers/AccessSecurityController.php';
+require_once __DIR__ . '/access/controllers/AccessInterfaceController.php';
 require_once __DIR__ . '/core/Debug.php';
 require_once __DIR__ . '/core/InputPolicy.php';
 require_once __DIR__ . '/core/ThreatGuard.php';
@@ -133,6 +134,11 @@ if ($route === '/access' || str_starts_with($route, '/access/') || str_starts_wi
 // The password or a 2FA code again before backups, exports, user,
 // permission and settings changes (access/models/StepUp.php).
 StepUp::guard($route);
+
+// Silent backups (2026-12-09): after a save has been answered, a due
+// backup schedule is carried on in the background (access/models/BackupTrigger.php).
+require_once __DIR__ . '/access/models/BackupTrigger.php';
+BackupTrigger::watch($route);
 
 switch ($route) {
     case '/':
@@ -831,6 +837,23 @@ switch ($route) {
         (new AccessBackupController())->list();
         break;
 
+    // Monitoring and restore (2026-12-09)
+    case '/api/access/backup/monitor':
+        (new AccessBackupController())->monitor();
+        break;
+
+    case '/api/access/backup/restore-upload':
+    case '/api/access/backup/restore-inspect':
+    case '/api/access/backup/restore':
+    case '/api/access/backup/restore-undo':
+    case '/api/access/backup/restore-purge':
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+            http_response_code(405);
+            exit;
+        }
+        (new AccessBackupController())->restoreAction(substr($route, strlen('/api/access/backup/')));
+        break;
+
     case '/api/access/backup/download':
         (new AccessBackupController())->download();
         break;
@@ -886,6 +909,23 @@ switch ($route) {
     case '/api/access/security/stepup':
     case '/api/access/security/stepup-status':
         (new AccessSecurityController())->handle(substr($route, strlen('/api/access/security/')));
+        break;
+
+    // Interface Manager (2026-12-09): access/controllers/AccessInterfaceController.php.
+    case '/api/access/interfaces/list':
+    case '/api/access/interfaces/audit':
+    case '/api/access/interfaces/preview':
+    case '/api/access/interfaces/download':
+    case '/api/access/interfaces/save-mapping':
+    case '/api/access/interfaces/backup':
+    case '/api/access/interfaces/submit':
+    case '/api/access/interfaces/process':
+    case '/api/access/interfaces/cancel':
+    case '/api/access/interfaces/undo':
+    case '/api/access/interfaces/purge':
+    case '/api/access/interfaces/restore-upload':
+    case '/api/access/interfaces/restore':
+        (new AccessInterfaceController())->handle(substr($route, strlen('/api/access/interfaces/')));
         break;
 
     default:

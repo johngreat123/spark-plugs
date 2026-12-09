@@ -63,7 +63,7 @@
     prefixes:                        { group: 'reference', label: 'Prefixes', icon: 'hash', desc: 'VIN prefixes and what they fill in.' },
     apref:                           { group: 'reference', label: 'Application References', icon: 'book', desc: 'Cross Ref No to brand and part (apref).' },
 
-    backup:                          { group: 'system', label: 'Backup', icon: 'archive', desc: 'Back up every table, now or on a schedule.' },
+    interfaces:                      { group: 'system', label: 'Interface Manager', icon: 'layers', desc: 'Interfaces, Backup Manager, Scheduler Manager and Monitoring: password ZIP backups, schedules, cleanups and restore.', keywords: 'backup backups scheduler schedule monitoring restore zip storage' },
     '5_priv_app_settings':           { group: 'system', label: 'App Settings', icon: 'sliders', desc: 'System-wide settings.' }
   };
 
@@ -83,7 +83,8 @@
       groupLabel: (GROUPS.filter(function (x) { return x.id === g; })[0] || { label: '' }).label,
       icon: n ? n.icon : (tab.kind === 'table' ? 'table' : 'info'),
       desc: n ? n.desc : (raw ? 'Table ' + raw + '.' : ''),
-      raw: raw
+      raw: raw,
+      keywords: n && n.keywords ? n.keywords : ''
     };
   }
 

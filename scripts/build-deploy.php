@@ -34,6 +34,13 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 
+// Backups stay out of the business screens (2026-12-09): no zip otherwise.
+passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/check-no-backup-ui.php'), $uiCheck);
+if ($uiCheck !== 0) {
+    fwrite(STDERR, "Build stopped: fix the lines above first.\n");
+    exit(1);
+}
+
 require_once __DIR__ . '/../access/models/IntegrityCheck.php';
 
 $root = (string) realpath(__DIR__ . '/..');
@@ -222,6 +229,7 @@ foreach (EMPTY_DIRS as $d) {
 }
 foreach ($files as $rel => $abs) {
     $zip->addFile($abs, $rel);
+    $zip->setCompressionName($rel, ZipArchive::CM_DEFLATE, 9); // smallest upload
 }
 $zip->addFromString(IntegrityCheck::MANIFEST, $manifest);
 $zip->close();

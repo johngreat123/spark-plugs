@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../../core/Database.php';
 require_once __DIR__ . '/BackupJob.php';
+require_once __DIR__ . '/InterfaceCrypt.php';
+require_once __DIR__ . '/InterfaceBackup.php';
 require_once __DIR__ . '/ActivityLog.php';
 require_once __DIR__ . '/../../core/EventBroadcaster.php';
 
@@ -20,6 +22,8 @@ require_once __DIR__ . '/../../core/EventBroadcaster.php';
  *   next_run_at   the next of those times, worked out when the schedule is
  *                 saved and again as each run starts (nextAfter()).
  *   keep_last     how many of this schedule's backups to keep (0: all).
+ *   pass_enc      the password of its ZIPs (2026-12-09), encrypted with
+ *                 InterfaceCrypt; never sent back to the browser.
  *
  * Runner — access/cron/backup-runner.php, which the server's cron starts
  * every 5 minutes. It takes a database lock (two runners never overlap),
@@ -37,6 +41,7 @@ final class BackupSchedule
 
     /** key => [label, unit, how many] */
     public const INTERVALS = [
+        '5min'    => ['Every 5 minutes', 'minute', 5],
         '30min'   => ['Every 30 minutes', 'minute', 30],
         '1day'    => ['Every day', 'day', 1],
         '1week'   => ['Every week', 'day', 7],
@@ -71,12 +76,18 @@ final class BackupSchedule
             `last_status` VARCHAR(16) NULL,
             `last_message` VARCHAR(255) NULL,
             `last_files` VARCHAR(255) NULL,
+            `pass_enc` TEXT NULL,
             `created_by` VARCHAR(64) NOT NULL DEFAULT '',
             `created_at` DATETIME NULL,
             `updated_at` DATETIME NULL,
             PRIMARY KEY (`id`),
             KEY `idx_backup_due` (`enabled`, `next_run_at`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        // Tables made before the ZIP password: the column added once.
+        $has = self::pdo()->query("SHOW COLUMNS FROM `" . self::TABLE . "` LIKE 'pass_enc'")->fetch();
+        if ($has === false) {
+            self::pdo()->exec('ALTER TABLE `' . self::TABLE . '` ADD COLUMN `pass_enc` TEXT NULL');
+        }
         self::$ready = true;
     }
 
@@ -144,6 +155,8 @@ final class BackupSchedule
             $r['interval_label'] = self::INTERVALS[$r['interval_key']][0] ?? $r['interval_key'];
             $r['enabled'] = (bool) (int) $r['enabled'];
             $r['keep_last'] = (int) $r['keep_last'];
+            $r['has_password'] = !empty($r['pass_enc']);
+            unset($r['pass_enc']);
         }
         unset($r);
         return $rows;
@@ -190,6 +203,21 @@ final class BackupSchedule
         if ($anchor === false) {
             return ['ok' => false, 'error' => 'Give the date and time of the first backup.'];
         }
+        // The ZIP password: needed for a new schedule (and one that has none);
+        // left blank when editing, the one kept stays.
+        $password = (string) ($in['password'] ?? '');
+        $old = $id > 0 ? self::find($id) : null;
+        $passEnc = null;
+        if ($password !== '' || $old === null || empty($old['pass_enc'])) {
+            $problem = InterfaceBackup::passwordProblem($password, (string) ($in['password_confirm'] ?? ''));
+            if ($problem !== null) {
+                return ['ok' => false, 'error' => $problem];
+            }
+            if (!InterfaceCrypt::ready()) {
+                return ['ok' => false, 'error' => 'Set APP_ENC_KEY (or IFACE_ENC_KEY) in core/.env so the password can be kept encrypted.'];
+            }
+            $passEnc = InterfaceCrypt::encrypt($password);
+        }
         if ($name === '') {
             $name = self::INTERVALS[$key][0] . ' — ' . strtoupper($format === 'both' ? 'SQL + Excel' : ($format === 'xlsx' ? 'Excel' : 'SQL'));
         }
@@ -197,18 +225,21 @@ final class BackupSchedule
         $f = 'Y-m-d H:i:s';
         $pdo = self::pdo();
         if ($id > 0) {
-            if (self::find($id) === null) {
+            if ($old === null) {
                 return ['ok' => false, 'error' => 'That schedule no longer exists.'];
             }
             $pdo->prepare('UPDATE `' . self::TABLE . '` SET `name` = ?, `interval_key` = ?, `format` = ?, `anchor_at` = ?, `next_run_at` = ?,
-                `keep_last` = ?, `enabled` = ?, `updated_at` = ? WHERE `id` = ?')
-                ->execute([mb_substr($name, 0, 80), $key, $format, $anchor->format($f), $next->format($f), $keep, $enabled ? 1 : 0, date($f), $id]);
+                `keep_last` = ?, `enabled` = ?, `updated_at` = ?, `pass_enc` = COALESCE(?, `pass_enc`) WHERE `id` = ?')
+                ->execute([mb_substr($name, 0, 80), $key, $format, $anchor->format($f), $next->format($f), $keep, $enabled ? 1 : 0, date($f), $passEnc, $id]);
+            self::writeNextDue();
             return ['ok' => true, 'id' => $id];
         }
-        $pdo->prepare('INSERT INTO `' . self::TABLE . '` (`name`, `interval_key`, `format`, `anchor_at`, `next_run_at`, `keep_last`, `enabled`, `created_by`, `created_at`, `updated_at`)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-            ->execute([mb_substr($name, 0, 80), $key, $format, $anchor->format($f), $next->format($f), $keep, $enabled ? 1 : 0, $by, date($f), date($f)]);
-        return ['ok' => true, 'id' => (int) $pdo->lastInsertId()];
+        $pdo->prepare('INSERT INTO `' . self::TABLE . '` (`name`, `interval_key`, `format`, `anchor_at`, `next_run_at`, `keep_last`, `enabled`, `created_by`, `created_at`, `updated_at`, `pass_enc`)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            ->execute([mb_substr($name, 0, 80), $key, $format, $anchor->format($f), $next->format($f), $keep, $enabled ? 1 : 0, $by, date($f), date($f), $passEnc]);
+        $newId = (int) $pdo->lastInsertId();
+        self::writeNextDue();
+        return ['ok' => true, 'id' => $newId];
     }
 
     public static function setEnabled(int $id, bool $on): bool
@@ -222,6 +253,7 @@ final class BackupSchedule
         $next = self::nextAfter(new DateTimeImmutable((string) $row['anchor_at']), (string) $row['interval_key'], new DateTimeImmutable());
         self::pdo()->prepare('UPDATE `' . self::TABLE . '` SET `enabled` = ?, `next_run_at` = ?, `updated_at` = ? WHERE `id` = ?')
             ->execute([$on ? 1 : 0, $next->format('Y-m-d H:i:s'), date('Y-m-d H:i:s'), $id]);
+        self::writeNextDue();
         return true;
     }
 
@@ -230,73 +262,252 @@ final class BackupSchedule
         self::ensureTable();
         $stmt = self::pdo()->prepare('DELETE FROM `' . self::TABLE . '` WHERE `id` = ?');
         $stmt->execute([$id]);
-        return $stmt->rowCount() > 0;
+        $gone = $stmt->rowCount() > 0;
+        self::writeNextDue();
+        return $gone;
     }
 
     // ------------------------------------------------------------ the runner
 
     /**
-     * Runs every schedule that is due. Returns a line per schedule run, for
-     * the cron's log. $log is called with each line as it happens.
+     * The queue (2026-12-09): one backup at a time, worked in slices.
+     *
+     * A due schedule's backup is started (BackupJob::start) and recorded in
+     * storage/backups/.queue.json; every slice carries it on for a few
+     * seconds (BackupJob::step) until its ZIP is written. Slices come from
+     * two places, both behind the same database lock:
+     *   - the cron (runDue), every 5 minutes, which works to the end;
+     *   - BackupTrigger, after a user's save has been answered, a few
+     *     seconds at a time, so the user never waits for it.
+     * Files only: no table of its own.
+     */
+    private static function queueFile(): string
+    {
+        return BackupJob::backupDir() . '/.queue.json';
+    }
+
+    /** @return array<string, mixed>|null the job in hand */
+    public static function queued(): ?array
+    {
+        $raw = @file_get_contents(self::queueFile());
+        $q = $raw !== false ? json_decode($raw, true) : null;
+        return is_array($q) && isset($q['schedule'], $q['job']) ? $q : null;
+    }
+
+    private static function clearQueue(): void
+    {
+        @unlink(self::queueFile());
+    }
+
+    /**
+     * storage/backups/.next-due: when anything is next due (a Unix time), so
+     * the check after each save is one small file read, not a query. 0 when
+     * a backup is in the queue; no file means "work it out".
+     */
+    public static function nextDueFile(): string
+    {
+        return BackupJob::backupDir() . '/.next-due';
+    }
+
+    public static function writeNextDue(): void
+    {
+        try {
+            $due = PHP_INT_MAX;
+            if (self::queued() !== null) {
+                $due = 0;
+            } else {
+                foreach (self::all() as $s) {
+                    if ($s['enabled']) {
+                        $due = min($due, (int) strtotime((string) $s['next_run_at']));
+                    }
+                }
+            }
+            @file_put_contents(self::nextDueFile(), (string) $due, LOCK_EX);
+        } catch (Throwable $e) {
+            @unlink(self::nextDueFile());
+        }
+    }
+
+    /** True when a backup may be due (cheap: one small file). */
+    public static function maybeDue(): bool
+    {
+        $raw = @file_get_contents(self::nextDueFile());
+        if ($raw === false || !ctype_digit(trim($raw))) {
+            return true;
+        }
+        return (int) trim($raw) <= time();
+    }
+
+    public static function lock(): bool
+    {
+        return (int) self::pdo()->query("SELECT GET_LOCK('atl_backup_scheduler', 0)")->fetchColumn() === 1;
+    }
+
+    public static function unlock(): void
+    {
+        self::pdo()->query("SELECT RELEASE_LOCK('atl_backup_scheduler')");
+    }
+
+    /**
+     * Runs every schedule that is due, each to the end (the cron). Returns
+     * how many ran. $log is called with each line as it happens.
      *
      * @param callable(string): void $log
      */
     public static function runDue(callable $log): int
     {
         self::ensureTable();
-        $pdo = self::pdo();
         // One runner at a time, on any number of servers sharing the database.
-        if ((int) $pdo->query("SELECT GET_LOCK('atl_backup_scheduler', 0)")->fetchColumn() !== 1) {
+        if (!self::lock()) {
             $log('Another backup runner is working; this one stops.');
             return 0;
         }
         self::heartbeat('checking');
         $ran = 0;
+        $until = time() + 50 * 60;
         try {
-            $now = new DateTimeImmutable();
-            foreach (self::all() as $s) {
-                if (!$s['enabled'] || new DateTimeImmutable((string) $s['next_run_at']) > $now) {
-                    continue;
+            while (time() < $until) {
+                $r = self::pumpOnce(30.0, $log);
+                if ($r === 'idle') {
+                    break;
                 }
-                $id = (int) $s['id'];
-                // A run still marked as going (under 6 hours) is left alone.
-                if (!empty($s['running_since']) && (time() - strtotime((string) $s['running_since'])) < 6 * 3600) {
-                    continue;
+                if ($r === 'done') {
+                    $ran++;
                 }
-                $next = self::nextAfter(new DateTimeImmutable((string) $s['anchor_at']), (string) $s['interval_key'], $now);
-                $pdo->prepare('UPDATE `' . self::TABLE . '` SET `next_run_at` = ?, `running_since` = ? WHERE `id` = ?')
-                    ->execute([$next->format('Y-m-d H:i:s'), date('Y-m-d H:i:s'), $id]);
-                $log("Schedule #{$id} ({$s['name']}): backing up as {$s['format']}...");
-                $status = 'ok';
-                $message = '';
-                $files = [];
-                $t0 = microtime(true);
-                try {
-                    $state = BackupJob::runToEnd((string) $s['format'], 'schedule "' . $s['name'] . '"', 'auto' . $id);
-                    $files = $state['files'];
-                    $removed = self::prune($id, (int) $s['keep_last']);
-                    $message = sprintf('%d tables, %d rows in %.0fs.', count($state['tables']), array_sum(array_column($state['tables'], 'done')), microtime(true) - $t0)
-                        . ($removed ? " {$removed} old file" . ($removed === 1 ? '' : 's') . ' removed.' : '');
-                } catch (Throwable $e) {
-                    $status = 'failed';
-                    $message = mb_substr($e->getMessage(), 0, 250);
-                }
-                $pdo->prepare('UPDATE `' . self::TABLE . '` SET `running_since` = NULL, `last_run_at` = ?, `last_status` = ?, `last_message` = ?, `last_files` = ? WHERE `id` = ?')
-                    ->execute([date('Y-m-d H:i:s'), $status, $message, mb_substr(implode(', ', $files), 0, 255), $id]);
-                $log("  {$status}: {$message} " . implode(', ', $files));
-                self::announce($s, $status, $message, $files);
-                $ran++;
             }
         } finally {
+            self::writeNextDue();
             self::heartbeat('idle');
-            $pdo->query("SELECT RELEASE_LOCK('atl_backup_scheduler')");
+            self::unlock();
         }
         return $ran;
     }
 
     /**
+     * One slice: carries the queued backup on for about $budget seconds, or
+     * starts the next due one. The caller holds the lock.
+     * Returns idle (nothing to do), working (more to come) or done (a run ended).
+     *
+     * @param callable(string): void|null $log
+     */
+    public static function pumpOnce(float $budget, ?callable $log = null): string
+    {
+        $log = $log ?? static function (string $l): void {};
+        self::ensureTable();
+        $q = self::queued();
+        if ($q === null) {
+            $s = self::firstDue();
+            if ($s === null) {
+                return 'idle';
+            }
+            $q = self::begin($s, $log);
+            if ($q === null) {
+                return 'done';
+            }
+        }
+        $s = self::find((int) $q['schedule']);
+        if ($s === null) {
+            BackupJob::cancel((string) $q['job']);
+            self::clearQueue();
+            return 'done';
+        }
+        try {
+            $state = BackupJob::step((string) $q['job'], $budget);
+        } catch (Throwable $e) {
+            BackupJob::cancel((string) $q['job']);
+            self::clearQueue();
+            self::endRun($s, 'failed', mb_substr($e->getMessage(), 0, 250), [], $log);
+            return 'done';
+        }
+        if ($state['phase'] !== 'done') {
+            return 'working';
+        }
+        self::clearQueue();
+        $removed = self::prune((int) $s['id'], (int) $s['keep_last']);
+        $message = sprintf('%d tables, %d rows in %.0fs.', count($state['tables']), array_sum(array_column($state['tables'], 'done')), microtime(true) - (float) $state['started_ts'])
+            . ($removed ? " {$removed} old file" . ($removed === 1 ? '' : 's') . ' removed.' : '');
+        self::endRun($s, 'ok', $message, $state['files'], $log);
+        return 'done';
+    }
+
+    /** The enabled schedule due longest ago, or null. @return array<string, mixed>|null */
+    private static function firstDue(): ?array
+    {
+        $best = null;
+        $now = time();
+        foreach (self::all() as $s) {
+            $at = (int) strtotime((string) $s['next_run_at']);
+            if ($s['enabled'] && $at <= $now && ($best === null || $at < (int) strtotime((string) $best['next_run_at']))) {
+                $best = $s;
+            }
+        }
+        return $best;
+    }
+
+    /**
+     * Starts a due schedule's backup and puts it in the queue. Its next time
+     * is moved on first, so a run that fails is not tried again at once.
+     *
+     * @param array<string, mixed> $s
+     * @param callable(string): void $log
+     * @return array<string, mixed>|null the queue entry, or null if it could not start
+     */
+    private static function begin(array $s, callable $log): ?array
+    {
+        $id = (int) $s['id'];
+        $next = self::nextAfter(new DateTimeImmutable((string) $s['anchor_at']), (string) $s['interval_key'], new DateTimeImmutable());
+        self::pdo()->prepare('UPDATE `' . self::TABLE . '` SET `next_run_at` = ?, `running_since` = ? WHERE `id` = ?')
+            ->execute([$next->format('Y-m-d H:i:s'), date('Y-m-d H:i:s'), $id]);
+        $log("Schedule #{$id} ({$s['name']}): backing up as {$s['format']}...");
+        try {
+            $password = InterfaceCrypt::decrypt((string) (self::find($id)['pass_enc'] ?? ''));
+            if ($password === null || $password === '') {
+                throw new RuntimeException('This schedule has no backup password: edit it and set one.');
+            }
+            $state = BackupJob::start((string) $s['format'], 'schedule "' . $s['name'] . '"', 'auto' . $id, $password);
+        } catch (Throwable $e) {
+            self::endRun($s, 'failed', mb_substr($e->getMessage(), 0, 250), [], $log);
+            return null;
+        }
+        $q = ['schedule' => $id, 'job' => $state['id'], 'started_at' => date('Y-m-d H:i:s')];
+        @file_put_contents(self::queueFile(), json_encode($q), LOCK_EX);
+        return $q;
+    }
+
+    /**
+     * @param array<string, mixed> $s
+     * @param array<int, string> $files
+     * @param callable(string): void $log
+     */
+    private static function endRun(array $s, string $status, string $message, array $files, callable $log): void
+    {
+        self::pdo()->prepare('UPDATE `' . self::TABLE . '` SET `running_since` = NULL, `last_run_at` = ?, `last_status` = ?, `last_message` = ?, `last_files` = ? WHERE `id` = ?')
+            ->execute([date('Y-m-d H:i:s'), $status, $message, mb_substr(implode(', ', $files), 0, 255), (int) $s['id']]);
+        $log("  {$status}: {$message} " . implode(', ', $files));
+        self::announce($s, $status, $message, $files);
+    }
+
+    /** The backup in the queue and how far it is, for Monitoring. @return array<string, mixed>|null */
+    public static function queueStatus(): ?array
+    {
+        $q = self::queued();
+        if ($q === null) {
+            return null;
+        }
+        $s = self::find((int) $q['schedule']);
+        $p = BackupJob::peek((string) $q['job']);
+        return [
+            'schedule'   => $s['name'] ?? ('#' . $q['schedule']),
+            'started_at' => $q['started_at'] ?? null,
+            'percent'    => $p['percent'] ?? null,
+            'table'      => $p['table'] ?? null,
+        ];
+    }
+
+    /**
      * Removes this schedule's oldest files past $keep (per file type), named
-     * <database>_<date>_<time>_auto<id>.sql / .xlsx. Backups run by hand are
+     * <database>_<date>_<time>_auto<id>.sql.zip / .xlsx.zip / .sql-xlsx.zip
+     * (or the older plain .sql / .xlsx). Backups run by hand are
      * never touched.
      */
     public static function prune(int $id, int $keep): int
@@ -305,10 +516,15 @@ final class BackupSchedule
             return 0;
         }
         $removed = 0;
-        foreach (['sql', 'xlsx'] as $ext) {
-            // Sealed copies end .enc (BackupCrypt, 2026-12-07).
-            $files = array_merge(glob(BackupJob::backupDir() . '/*_auto' . $id . '.' . $ext) ?: [], glob(BackupJob::backupDir() . '/*_auto' . $id . '.' . $ext . '.enc') ?: []);
-            $files = array_values(array_filter($files, static fn($f) => preg_match('/_\d{8}_\d{6}_auto' . $id . '\.' . $ext . '(\.enc)?$/', $f) === 1));
+        // Per kind of backup: sql, xlsx, sql-xlsx; the password ZIPs
+        // (2026-12-09) and the older plain files counted together, newest first.
+        $groups = [];
+        foreach (glob(BackupJob::backupDir() . '/*_auto' . $id . '.*') ?: [] as $f) {
+            if (preg_match('/_\d{8}_\d{6}_auto' . $id . '\.(sql|xlsx|sql-xlsx)(\.zip)?(\.enc)?$/', $f, $m) === 1) {
+                $groups[$m[1]][] = $f;
+            }
+        }
+        foreach ($groups as $files) {
             rsort($files, SORT_STRING);   // the date and time in the name sort newest first
             foreach (array_slice($files, $keep) as $old) {
                 if (@unlink($old)) {
@@ -322,7 +538,9 @@ final class BackupSchedule
     /** @param array<string, mixed> $s @param array<int, string> $files */
     private static function announce(array $s, string $status, string $message, array $files): void
     {
-        $_SESSION['user'] = $_SESSION['user'] ?? ['id' => null, 'username' => 'scheduler', 'role' => 'system'];
+        // Recorded as the scheduler's work, also when it runs after a user's save.
+        $who = $_SESSION['user'] ?? null;
+        $_SESSION['user'] = ['id' => null, 'username' => 'scheduler', 'role' => 'system'];
         ActivityLog::record($status === 'ok' ? 'backup_run' : 'backup_failed', null, (string) $s['id'], [
             'file' => $files[0] ?? null, 'files' => $files, 'method' => 'scheduled', 'schedule' => $s['name'], 'message' => $message,
         ]);
@@ -332,6 +550,11 @@ final class BackupSchedule
             'Schedule "' . $s['name'] . '": ' . ($status === 'ok' ? implode(', ', $files) : $message),
             ['action' => $status === 'ok' ? 'backup_run' : 'backup_failed', 'files' => $files]
         );
+        if ($who === null) {
+            unset($_SESSION['user']);
+        } else {
+            $_SESSION['user'] = $who;
+        }
     }
 
     // ------------------------------------------------------------ is the cron running?

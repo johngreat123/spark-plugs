@@ -132,7 +132,8 @@
     security: ['Account Security', 'The shield icon: two-factor authentication and signed-in devices'],
     password: ['Reset Password (always)', 'Keeps the lock icon. Without it, it shows only for a new password due, or while a Password window is open'],
     notify_send: ['Send notifications', 'Send information to one user or to everyone from the bell and the admin console’s Notifications page'],
-    security_monitor: ['Security page', 'The admin console’s Security page: the security log, IP bans, the guards’ modes and the file check']
+    security_monitor: ['Security page', 'The admin console’s Security page: the security log, IP bans, the guards’ modes and the file check'],
+    interface_manager: ['Interface Manager', 'The admin console’s Interface Manager: interface mappings, encrypted backups, cleanups (deleting admin tables) and restore']
   };
   function featureOf(key) {
     return key.indexOf('app_feature:') === 0 ? key.slice('app_feature:'.length) : null;
@@ -234,7 +235,7 @@
   // and per-group Allow all / Block all / Use role. Nothing is saved until
   // Save changes, which sends every change at once (/permissions/save-user).
   // (Redesigned 2026-11-18, user: the old window was hard to read.)
-  const ADMIN_PAGE_NAMES = { activity_log: 'Activity Log', permissions: 'Permissions & Roles', backup: 'Backup' };
+  const ADMIN_PAGE_NAMES = { activity_log: 'Activity Log', permissions: 'Permissions & Roles', backup: 'Backups (Interface Manager: Backup Manager, Scheduler Manager, Monitoring)' };
   function upLabel(key) {
     const parts = key.split(':');
     const module = appModuleOf(key);

@@ -1487,3 +1487,67 @@ html.fx-reduced .acc-sec-panel, html.fx-reduced .acc-sec-dot{ animation:none; }
 }
 .acc-stepup .access-input{ width:100%; box-sizing:border-box; margin-top:6px; }
 .acc-su-switch{ margin-top:10px; }
+
+/* ---- Interface Manager (access-interfaces.js, 2026-12-09) ---- */
+.im-actions{ display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.im-health{ display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+.im-muted{ color:var(--c-text-3, #566370); font-size:12px; }
+.im-wrap{ white-space:normal !important; min-width:140px; max-width:320px; }
+.im-msg{ max-width:280px; font-size:12px; }
+.im-table code, .im-ul code, .im-check code, .access-table code{ font-size:11.5px; background:var(--c-neutral-bg, #E9EEF3); border-radius:4px; padding:1px 5px; }
+.im-row-actions{ display:flex; gap:4px; flex-wrap:nowrap; }
+.im-pill{ display:inline-block; font-size:11.5px; font-weight:600; padding:2px 8px; border-radius:999px; white-space:nowrap; background:var(--c-neutral-bg, #E9EEF3); color:var(--c-text-2, #3E4C59); }
+.im-pill.is-ok{ background:var(--c-success-bg, #EDF8F1); color:var(--c-success, #117A47); }
+.im-pill.is-warn{ background:var(--c-warning-bg, #FDF0DC); color:var(--c-warning, #A15C07); }
+.im-pill.is-bad{ background:var(--c-danger-bg, #FCE8E6); color:var(--c-danger, #C42B1C); }
+.im-pill.is-run{ background:var(--c-info-bg, #E6EEFC); color:var(--c-info, #1F5FD6); }
+.im-block{ margin:12px 0; }
+.im-block-title{ font-weight:700; font-size:13px; margin-bottom:6px; }
+.im-ul{ margin:0; padding-left:18px; max-height:180px; overflow:auto; font-size:12.5px; line-height:1.7; }
+.im-grid2{ display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:8px 0; }
+@media (max-width:640px){ .im-grid2{ grid-template-columns:1fr; } }
+.im-grid2 .access-input, .access-field-label .access-input{ display:block; width:100%; margin-top:6px; box-sizing:border-box; }
+.im-checklist{ max-height:260px; overflow:auto; border:1px solid var(--hairline, rgba(15,23,32,.1)); border-radius:8px; padding:6px; margin:8px 0; }
+.im-checklist.im-tall{ max-height:320px; }
+.im-check{ display:flex; align-items:center; gap:8px; padding:5px 6px; border-radius:6px; font-size:12.5px; cursor:pointer; }
+.im-check:hover{ background:var(--hover, rgba(14,124,102,.06)); }
+.im-check.is-locked{ opacity:.6; cursor:not-allowed; }
+.im-check[hidden]{ display:none; }
+.im-lock{ margin-left:auto; font-size:11px; font-weight:600; color:var(--c-danger, #C42B1C); }
+.im-ta{ min-height:110px; font-family:ui-monospace, Consolas, monospace; font-size:12px; resize:vertical; }
+.im-strength{ display:flex; align-items:center; gap:8px; font-size:12px; min-height:18px; margin:4px 0; }
+.im-bar{ flex:0 0 140px; height:6px; border-radius:4px; background:var(--c-neutral-bg, #E9EEF3); overflow:hidden; }
+.im-bar i{ display:block; height:100%; background:var(--c-danger, #C42B1C); transition:width .2s; }
+.im-strength.s3 .im-bar i, .im-strength.s4 .im-bar i{ background:var(--c-warning, #A15C07); }
+.im-strength.s5 .im-bar i{ background:var(--c-success, #117A47); }
+.im-err{ color:var(--c-danger, #C42B1C); font-size:12.5px; font-weight:600; margin:8px 0 0; }
+
+/* Backup password (2026-12-09) */
+.bk-pass{ max-width:640px; margin:14px 0 4px; }
+.bk-pass .im-muted{ margin-top:4px; }
+
+/* Interface Manager sub-tabs and backup Monitoring (2026-12-09) */
+.im-subtabs{ display:flex; flex-wrap:wrap; gap:6px; margin:0 0 14px; padding:4px; border:1px solid var(--border); border-radius:12px; background:var(--bg-1); width:max-content; max-width:100%; }
+.im-subtab{ padding:7px 14px; border-radius:9px; border:0; background:transparent; font-size:13px; font-weight:600; color:var(--text-2); cursor:pointer; }
+.im-subtab:hover{ color:var(--text-1); }
+.im-subtab.is-on{ background:var(--teal); color:#fff; }
+.bk-type.is-both{ background:rgba(90,110,200,0.14); color:#4255A8; }
+.bk-mon-grid{ display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:12px; margin-bottom:12px; }
+.bk-tile{ margin:0; }
+.bk-tile-label{ font-size:11.5px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:var(--text-2); }
+.bk-tile-value{ font-size:20px; font-weight:700; margin-top:4px; color:var(--text-1); }
+.bk-tile-sub{ font-size:12px; color:var(--text-2); margin-top:4px; word-break:break-all; }
+.bk-tile.is-bad{ border-color:rgba(196,43,28,.45); }
+.bk-tile.is-warn{ border-color:rgba(214,140,20,.45); }
+.bk-mon-line{ font-size:13px; margin:6px 0; color:var(--text-1); }
+.bk-rs-tools{ display:flex; gap:6px; margin-bottom:8px; }
+.bk-rs-list{ max-height:320px; overflow:auto; border:1px solid var(--border); border-radius:10px; padding:8px 10px; display:grid; gap:4px; }
+.bk-check.is-off{ opacity:.55; }
+
+/* Eye on backup password boxes (2026-12-09): AccessKit.pwInput(). */
+.pw-wrap{ position:relative; display:block; }
+.pw-wrap .access-input{ width:100%; padding-right:42px; }
+.pw-eye{ position:absolute; top:50%; right:6px; transform:translateY(-50%); width:30px; height:30px; display:grid; place-items:center;
+  border:0; border-radius:7px; background:none; color:var(--c-text-3); cursor:pointer; }
+.pw-eye:hover, .pw-eye.is-on{ color:var(--c-text); background:var(--hover); }
+.pw-eye svg{ display:block; }

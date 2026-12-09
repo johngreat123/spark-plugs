@@ -260,11 +260,31 @@
   document.addEventListener('mousedown', hideTip, true);
   window.addEventListener('scroll', hideTip, true);
 
+  // A password box with an eye that shows or hides what is typed (2026-12-09).
+  function pwInput(id, autocomplete) {
+    return '<span class="pw-wrap"><input type="password" class="access-input" id="' + esc(id) + '" autocomplete="' + esc(autocomplete || 'off') + '">' +
+      '<button type="button" class="pw-eye" data-pw-eye="' + esc(id) + '" aria-label="Show password" title="Show password">' + I('eye', 16) + '</button></span>';
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('.pw-eye[data-pw-eye]');
+    if (!b) return;
+    e.preventDefault();
+    var box = document.getElementById(b.getAttribute('data-pw-eye'));
+    if (!box) return;
+    var show = box.type === 'password';
+    box.type = show ? 'text' : 'password';
+    b.innerHTML = I(show ? 'eye-off' : 'eye', 16);
+    b.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    b.title = show ? 'Hide password' : 'Show password';
+    b.classList.toggle('is-on', show);
+    box.focus();
+  });
+
   window.AccessKit = {
     esc: esc, I: I, reduced: reduced, pageHead: pageHead, stat: stat, countUp: countUp, empty: empty,
     fmtDate: fmtDate, relTime: relTime, parseDate: parseDate, fmtNum: fmtNum, fmtBytes: fmtBytes,
     menu: menu, closeMenu: closeMenu, seg: seg, switchHtml: switchHtml, skeleton: skeleton,
-    searchBox: searchBox, wireSearch: wireSearch
+    searchBox: searchBox, wireSearch: wireSearch, pwInput: pwInput
   };
 
   // ---- AccessUI fallbacks (access-modal.js defines the real ones) ------------

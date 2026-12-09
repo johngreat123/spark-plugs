@@ -71,7 +71,18 @@
       navEl.appendChild(group);
     });
 
+    // Search the menu (user, 2026-12-09): at the top, filters as you type
+    // on each item's name, table name and group; Enter opens the first
+    // match, Esc clears. "/" or Ctrl+K from anywhere puts the cursor here.
+    var search = document.createElement('div');
+    search.className = 'acc-nav-search';
+    search.innerHTML = '<label class="acc-nav-search-box" data-tip="Search the menu (/ or Ctrl+K)" data-tip-side="right">' + I('search', 18) +
+      '<input type="search" id="access-nav-q" placeholder="Search menu…" autocomplete="off" spellcheck="false" aria-label="Search the menu" aria-controls="access-tabbar">' +
+      '<button type="button" class="acc-nav-search-clear" aria-label="Clear the search" hidden>&#10005;</button></label>' +
+      '<div class="acc-nav-noresult" hidden>No menu matches.</div>';
+    tabbarEl.appendChild(search);
     tabbarEl.appendChild(navEl);
+    wireNavSearch(search, navEl);
     var foot = document.createElement('div');
     foot.className = 'acc-nav-foot';
     foot.innerHTML = '<button type="button" class="acc-nav-item" id="access-nav-collapse" data-tip="Collapse sidebar" data-tip-side="right">' +
@@ -82,13 +93,72 @@
     positionIndicator(state.activeKey, false);
   }
 
+  function wireNavSearch(box, navEl) {
+    var input = box.querySelector('input');
+    var clear = box.querySelector('.acc-nav-search-clear');
+    var none = box.querySelector('.acc-nav-noresult');
+    function apply() {
+      var words = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      var shown = 0;
+      Array.prototype.forEach.call(navEl.querySelectorAll('.acc-nav-group'), function (g) {
+        var inGroup = 0;
+        Array.prototype.forEach.call(g.querySelectorAll('.acc-nav-item[data-key]'), function (b) {
+          var hit = words.every(function (w) { return b.dataset.search.indexOf(w) !== -1; });
+          b.style.display = hit ? '' : 'none';
+          if (hit) inGroup++;
+        });
+        g.style.display = inGroup ? '' : 'none';
+        shown += inGroup;
+      });
+      clear.hidden = !input.value;
+      none.hidden = shown > 0;
+      state.navQuery = input.value;
+      positionIndicator(state.activeKey, false);
+    }
+    input.addEventListener('input', apply);
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { input.value = ''; apply(); input.blur(); }
+      else if (e.key === 'Enter') {
+        var first = Array.prototype.find.call(navEl.querySelectorAll('.acc-nav-item[data-key]'), function (b) { return b.style.display !== 'none'; });
+        if (first) { e.preventDefault(); first.click(); input.value = ''; apply(); }
+      } else if (e.key === 'ArrowDown') {
+        var next = Array.prototype.find.call(navEl.querySelectorAll('.acc-nav-item[data-key]'), function (b) { return b.style.display !== 'none'; });
+        if (next) { e.preventDefault(); next.focus(); }
+      }
+    });
+    clear.addEventListener('click', function () { input.value = ''; apply(); input.focus(); });
+    // Collapsed sidebar: the icon opens it, ready to type.
+    box.querySelector('.acc-nav-search-box').addEventListener('click', function () {
+      if (document.documentElement.classList.contains('nav-collapsed')) { toggleCollapse(); setTimeout(function () { input.focus(); }, 50); }
+    });
+    if (state.navQuery) { input.value = state.navQuery; apply(); }
+    if (!navSearchKeys) {
+      navSearchKeys = true;
+      document.addEventListener('keydown', function (e) {
+        var t = e.target, typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+        var slash = e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey;
+        var ctrlK = (e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K');
+        if (!slash && !ctrlK) return;
+        if (document.querySelector('.access-modal-backdrop')) return;
+        var q = document.getElementById('access-nav-q');
+        if (!q) return;
+        e.preventDefault();
+        if (document.documentElement.classList.contains('nav-collapsed')) toggleCollapse();
+        document.documentElement.classList.add('nav-open');   // the drawer, on a phone
+        q.focus();
+        q.select();
+      });
+    }
+  }
+  var navSearchKeys = false;
+
   function navButton(tab) {
     var d = tab._d;
     var btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'acc-nav-item' + (tab.key === state.activeKey ? ' active' : '');
     btn.dataset.key = tab.key;
-    btn.dataset.search = (d.label + ' ' + d.raw + ' ' + d.groupLabel).toLowerCase();
+    btn.dataset.search = (d.label + ' ' + d.raw + ' ' + d.groupLabel + ' ' + (d.keywords || '')).toLowerCase();
     btn.setAttribute('data-tip', d.label + (d.raw ? ' — ' + d.raw : ''));
     btn.setAttribute('data-tip-side', 'right');
     btn.innerHTML = I(d.icon, 20) +
@@ -144,11 +214,39 @@
     if (tab.key === 'dashboard' && window.AccessDashboard) window.AccessDashboard.render(entry.el);
     else if (tab.kind === 'table' && window.AccessTables) window.AccessTables.render(entry.el, tab);
     else if (tab.key === 'permissions' && window.AccessPermissions) window.AccessPermissions.render(entry.el);
-    else if (tab.key === 'backup' && window.AccessBackup) window.AccessBackup.render(entry.el);
     else if (tab.key === 'activity_log' && window.AccessActivity) window.AccessActivity.render(entry.el);
     else if (tab.key === 'notifications' && window.AccessNotifications) window.AccessNotifications.render(entry.el);
     else if (tab.key === 'security' && window.AccessSecurity) window.AccessSecurity.render(entry.el);
+    else if (tab.key === 'interfaces') renderInterfaceManager(entry.el, tab);
     else entry.el.innerHTML = '<div class="access-empty-state">Nothing to show here.</div>';
+  }
+
+  /**
+   * The Interface Manager's sub-tabs (2026-12-09): Interfaces, Backup
+   * Manager, Scheduler Manager, Monitoring - whichever the server listed
+   * for this account (boot: tab.sections). Each is drawn when first opened.
+   */
+  var IM_SECTIONS = { interfaces: 'Interfaces', backup: 'Backup Manager', scheduler: 'Scheduler Manager', monitor: 'Monitoring' };
+  state.imDrawn = {};
+  function renderInterfaceManager(el, tab) {
+    var keys = (tab.sections || ['interfaces']).filter(function (k) { return IM_SECTIONS[k]; });
+    el.innerHTML = '<div class="im-subtabs" role="tablist" aria-label="Interface Manager">' +
+      keys.map(function (k) { return '<button type="button" role="tab" class="im-subtab" data-sec="' + k + '">' + IM_SECTIONS[k] + '</button>'; }).join('') +
+      '</div>' + keys.map(function (k) { return '<div class="im-subpane" data-sec="' + k + '" hidden></div>'; }).join('');
+    function show(k) {
+      state.imSection = k;
+      Array.prototype.forEach.call(el.querySelectorAll('.im-subtab'), function (b) {
+        var on = b.dataset.sec === k; b.classList.toggle('is-on', on); b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      Array.prototype.forEach.call(el.querySelectorAll('.im-subpane'), function (p) { p.hidden = p.dataset.sec !== k; });
+      if (state.imDrawn[k]) return;
+      var pane = el.querySelector('.im-subpane[data-sec="' + k + '"]');
+      state.imDrawn[k] = true;
+      if (k === 'interfaces' && window.AccessInterfaces) window.AccessInterfaces.render(pane);
+      else if (window.AccessBackup) window.AccessBackup.render(pane, k);
+    }
+    Array.prototype.forEach.call(el.querySelectorAll('.im-subtab'), function (b) { b.addEventListener('click', function () { show(b.dataset.sec); }); });
+    show(keys.indexOf(state.imSection) !== -1 ? state.imSection : keys[0]);
   }
 
   function setActive(key) {
@@ -355,17 +453,20 @@
   function initSse() {
     if (typeof EventSource === 'undefined') return;
     try {
-      var es = new EventSource(window.AccessAPI.getBaseUrl() + '/api/events/stream');
+      var es = new EventSource(window.AccessAPI.getBaseUrl() + '/api/events/stream?console=admin');
       es.addEventListener('admin_activity', function (evt) {
         var data = parseEventData(evt); if (!data) return;
         window.AccessToast.realtime(data.title || 'Admin activity', data.message || '');
         if (state.panes['activity_log'] && state.panes['activity_log'].rendered && window.AccessActivity && window.AccessActivity.refresh) window.AccessActivity.refresh();
         if (state.panes['dashboard'] && state.panes['dashboard'].rendered && window.AccessDashboard && window.AccessDashboard.refresh) window.AccessDashboard.refresh();
       });
+      es.addEventListener('admin_interfaces_changed', function () {
+        if (state.imDrawn.interfaces && window.AccessInterfaces) window.AccessInterfaces.refresh();
+      });
       es.addEventListener('admin_backup_complete', function (evt) {
         var data = parseEventData(evt); if (!data) return;
         window.AccessToast.realtime(data.title || 'Backup complete', data.message || '');
-        if (state.panes['backup'] && state.panes['backup'].rendered && window.AccessBackup && window.AccessBackup.refresh) window.AccessBackup.refresh();
+        if ((state.imDrawn.backup || state.imDrawn.scheduler || state.imDrawn.monitor) && window.AccessBackup && window.AccessBackup.refresh) window.AccessBackup.refresh();
         if (state.panes['dashboard'] && state.panes['dashboard'].rendered && window.AccessDashboard && window.AccessDashboard.refresh) window.AccessDashboard.refresh();
       });
       // A message sent (from here, the bell, or a password window): the

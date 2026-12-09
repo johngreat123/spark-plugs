@@ -75,6 +75,9 @@ final class Permission
         // The admin console's Security page (2026-12-07): the security log,
         // bans, the guards' modes, file integrity.
         'app_feature:security_monitor',
+        // The admin console's Interface Manager (2026-12-09): interfaces,
+        // their mappings, encrypted backups, cleanups and restore.
+        'app_feature:interface_manager',
     ];
 
     /**
@@ -93,6 +96,7 @@ final class Permission
         'app_feature:password' => ['admin'],
         'app_feature:notify_send' => ['admin'],
         'app_feature:security_monitor' => ['admin'],
+        'app_feature:interface_manager' => ['admin'],
     ];
 
     /**

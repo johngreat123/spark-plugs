@@ -16901,10 +16901,12 @@
     const manualOff = $('#pmc-manual-off');
     let manual = false;
     let vinKeep = [];     // the VIN's own rows, set aside while manual
-    // On Create and Edit (user, 2026-11-24: "add also in the create plug
-    // master the two look ups"; Edit's alone since 2026-11-16).
+    // Edit only (user, 2026-12-09: "switch to manual is only supposed to
+    // show in edit"). On Create a VIN plugdetails has lists its own plugs,
+    // with no Switch to manual; a VIN it does not have still gets the
+    // Lookup Type boxes (needBy()).
     function showManualBar(on){
-      manualBar.hidden = !on;
+      manualBar.hidden = !on || !isEdit;
       manualOn.hidden = manual;
       manualOff.hidden = !manual;
     }
@@ -32219,6 +32221,9 @@
             const data = JSON.parse(e.data);
             const actor = data.payload && data.payload.actor;
             if (actor && window.CURRENT_USERNAME && actor === window.CURRENT_USERNAME) return;
+            // Backups are the admin console's business only (2026-12-09).
+            const action = String((data.payload && data.payload.action) || '');
+            if (action.indexOf('backup') === 0) return;
             Toast.error(data.title || 'Security Alert', data.message || '', 15000);
           } catch (err) {}
         });

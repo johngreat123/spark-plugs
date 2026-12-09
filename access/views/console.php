@@ -95,7 +95,7 @@ if ($initials === '') { $initials = 'A'; }
 <?php $envJsVer = @filemtime(__DIR__ . '/../../js/env-check.js') ?: time(); ?>
 <script src="<?php echo htmlspecialchars($base . '/js/env-check.js?v=' . $envJsVer, ENT_QUOTES, 'UTF-8'); ?>"></script>
 <?php
-  $jsFiles = ['access-icons.js', 'access-nav.js', 'access-ui.js', 'access-toast.js', 'access-modal.js', 'access-api.js', 'access-tables.js', 'access-permissions.js', 'access-user-upload.js', 'access-pdf.js', 'access-user-sheet.js', 'access-backup.js', 'access-activity.js', 'access-notifications.js', 'access-security.js', 'access-dashboard.js', 'access-account.js', 'access-console.js'];
+  $jsFiles = ['access-icons.js', 'access-nav.js', 'access-ui.js', 'access-toast.js', 'access-modal.js', 'access-api.js', 'access-tables.js', 'access-permissions.js', 'access-user-upload.js', 'access-pdf.js', 'access-user-sheet.js', 'access-backup.js', 'access-activity.js', 'access-notifications.js', 'access-security.js', 'access-interfaces.js', 'access-dashboard.js', 'access-account.js', 'access-console.js'];
   foreach ($jsFiles as $jsFile):
       $ver = @filemtime(__DIR__ . '/../js/' . $jsFile) ?: time();
       if (is_file(__DIR__ . '/../js/' . $jsFile)):
