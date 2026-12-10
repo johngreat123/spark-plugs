@@ -21,7 +21,8 @@ declare(strict_types=1);
  * A table the code names by its current name that this server still holds
  * only under an earlier one (FORMER_NAMES - a rename that never ran here)
  * is used under that earlier name, so the app reads it before the rename is
- * done. Two tables differing only in capitals: the one holding rows is used.
+ * done. Two tables differing only in capitals: the one holding the most rows
+ * is used, and stays the one used (pick()).
  *
  * The table list is read once per request (SchemaCache keeps it in memory
  * only, nothing on disk since 2026-12-07); code that creates a table calls
@@ -131,21 +132,58 @@ final class TablePdo extends \PDO
                     }
                     // Two tables that differ only in capitals (`3V_vehiclemodels`
                     // and an empty `3v_vehiclemodels` an import made, on a
-                    // case-sensitive server): the one holding the most rows.
-                    // A tie cannot be told apart: neither is rewritten.
-                    $rows = [];
-                    foreach ($names as $n) {
-                        $c = parent::query('SELECT COUNT(*) FROM `' . str_replace('`', '``', $n) . '`');
-                        $rows[$n] = $c !== false ? (int) $c->fetchColumn() : 0;
-                    }
-                    arsort($rows);
-                    $top = array_keys($rows);
-                    $tables[$lower] = $rows[$top[0]] > $rows[$top[1]] ? $top[0] : '';
+                    // case-sensitive server): one of them, always the same.
+                    $tables[$lower] = $this->pick((string) $lower, $names);
                 }
                 return $tables;
             });
         }
         return $this->tables;
+    }
+
+    /**
+     * Which of several tables that differ only in capitals is used: the one
+     * with the most rows the first time, remembered in 5_priv_app_state and
+     * kept from then on. Counted afresh on every request (until 2026-12-10), a
+     * delete could make the other copy the larger one, and the next search
+     * read that one, where the deleted record still was. All empty: '' (the
+     * name is used as written) and nothing is remembered, as an import may
+     * still fill one.
+     *
+     * @param list<string> $names
+     */
+    private function pick(string $lower, array $names): string
+    {
+        $key = 'table_pick:' . $lower;
+        try {
+            $stmt = parent::prepare('SELECT `v` FROM `5_priv_app_state` WHERE `k` = ?');
+            $stmt->execute([$key]);
+            $kept = $stmt->fetchColumn();
+            if (is_string($kept) && in_array($kept, $names, true)) {
+                return $kept;
+            }
+        } catch (\Throwable $e) {
+            // No such table yet (AppState makes it): counted this time.
+        }
+        $rows = [];
+        foreach ($names as $n) {
+            $c = parent::query('SELECT COUNT(*) FROM `' . str_replace('`', '``', $n) . '`');
+            $rows[$n] = $c !== false ? (int) $c->fetchColumn() : 0;
+        }
+        // A tie: the spelling with capitals, the original one (they sort first).
+        ksort($rows, SORT_STRING);
+        arsort($rows);
+        $first = (string) array_key_first($rows);
+        if ($rows[$first] === 0) {
+            return '';
+        }
+        try {
+            parent::prepare('INSERT INTO `5_priv_app_state` (`k`, `v`, `updated_at`) VALUES (?, ?, NOW())
+                ON DUPLICATE KEY UPDATE `v` = VALUES(`v`), `updated_at` = NOW()')->execute([$key, $first]);
+        } catch (\Throwable $e) {
+            // Remembered by a later request.
+        }
+        return $first;
     }
 
     private function realNames(string $sql): string

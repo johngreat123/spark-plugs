@@ -13581,6 +13581,41 @@
     }
   }
 
+  // Deletes plug master records, asks the server whether they are really gone,
+  // and says which ones were in a toast. recs: [{ id, vin, vfamref,
+  // plugfamref }]. Resolves the ids that are gone, as a Set of strings.
+  async function pmDeleteRecords(recs){
+    const gone = new Set();
+    const why = {};
+    for (const r of recs) {
+      const out = await pmPost('/api/plugmaster/delete', { id: r.id });
+      if (out.success) gone.add(String(r.id));
+      else why[r.id] = out.message || 'not deleted';
+    }
+    // The database has the last word: still there is not deleted; already gone
+    // (deleted by someone else meanwhile) leaves the list too.
+    const asked = recs.map(function (r) { return String(r.id); });
+    for (let i = 0; i < asked.length; i += 100) {
+      const d = await pmGet('/api/plugmaster/by-ids?ids=' + encodeURIComponent(asked.slice(i, i + 100).join(',')));
+      if (!d || !Array.isArray(d.records)) continue;   // no answer: the deletes' own
+      const there = d.records.map(function (r) { return String(r.id); });
+      asked.slice(i, i + 100).forEach(function (id) {
+        if (there.indexOf(id) === -1) gone.add(id);
+        else if (gone.delete(id)) why[id] = 'still in the database';
+      });
+    }
+    const name = function (r) {
+      return '#' + escHtml(String(r.id)) + (r.vin ? ' — VIN ' + escHtml(String(r.vin)) + ', VFamRef ' + escHtml(String(r.vfamref || '—'))
+        + ', FamRef ' + escHtml(String(r.plugfamref || '—')) : '');
+    };
+    const list = function (l) { return l.slice(0, 5).map(name).join('; ') + (l.length > 5 ? ' and ' + (l.length - 5) + ' more' : ''); };
+    const done = recs.filter(function (r) { return gone.has(String(r.id)); });
+    const left = recs.filter(function (r) { return !gone.has(String(r.id)); });
+    if (done.length) Toast.success('Plug Master Deleted', done.length + ' record' + (done.length === 1 ? ' was' : 's were') + ' deleted: ' + list(done) + '.', 7000);
+    if (left.length) Toast.error('Not Deleted', list(left) + ' (' + escHtml(String(why[left[0].id] || '').replace(/\.$/, '')) + ').', 9000);
+    return gone;
+  }
+
   // Edit / Duplicate: VIN and VFAM, as Supplementary's Edit searches.
   function pmVehicleSearchRowHtml(){
     return `
@@ -14294,15 +14329,9 @@
         if (!ok) return;
         bulk.disabled = true;
         bulk.classList.add('loading');
-        const gone = new Set();
-        for (const r of picked) {
-          const out = await pmPost('/api/plugmaster/delete', { id: r.id });
-          if (out.success) gone.add(String(r.id));
-        }
+        const gone = await pmDeleteRecords(picked);
         bulk.disabled = false;
         bulk.classList.remove('loading');
-        if (gone.size) Toast.success('Plug Master Deleted', gone.size + ' record' + (gone.size === 1 ? ' was' : 's were') + ' deleted.');
-        if (gone.size < picked.length) Toast.warning('Not All Deleted', (picked.length - gone.size) + ' record(s) could not be deleted.');
         const left = records.filter(function (r) { return !gone.has(String(r.id)); });
         records.length = 0;
         Array.prototype.push.apply(records, left);
@@ -16156,16 +16185,10 @@
         if (!ok || !formEl.isConnected) return;
       }
       keepTyped();
-      const gone = [];
-      for (const r of recs) {
-        const out = await pmPost('/api/plugmaster/delete', { id: r.id });
-        if (out.success) { gone.push(r); delete known[r.id]; }
-      }
+      const ids = recs.length ? await pmDeleteRecords(recs.map(function (r) { return Object.assign({}, r.values, { id: r.id }); })) : new Set();
+      const gone = recs.filter(function (r) { return ids.has(String(r.id)); });
+      gone.forEach(function (r) { delete known[r.id]; });
       if (!formEl.isConnected) return;
-      if (recs.length) {
-        if (gone.length) Toast.success('Plug Master Deleted', gone.length + ' record' + (gone.length === 1 ? ' was' : 's were') + ' deleted.');
-        if (gone.length < recs.length) Toast.warning('Not All Deleted', (recs.length - gone.length) + ' record(s) could not be deleted.');
-      }
       rows = rows.filter(function (r) { return gone.indexOf(r) === -1; });
       copies = copies.filter(function (c) { return keys.indexOf(c.prefix) === -1; });
       renumber();
@@ -16515,13 +16538,8 @@
         confirmLabel: 'Delete', cancelLabel: 'Cancel'
       });
       if (!ok) return;
-      const gone = new Set();
-      for (const id of ids) {
-        const out = await pmPost('/api/plugmaster/delete', { id: id });
-        if (out.success) gone.add(String(id));
-      }
-      if (gone.size) Toast.success('Plug Master Deleted', gone.size + ' record' + (gone.size === 1 ? ' was' : 's were') + ' deleted.');
-      if (gone.size < ids.length) Toast.warning('Not All Deleted', (ids.length - gone.size) + ' record(s) could not be deleted.');
+      const gone = await pmDeleteRecords(ids.map(function (id) { return set.find(function (r) { return String(r.id) === String(id); }) || { id: id }; }));
+      if (!formEl.isConnected || !gone.size) return;
       set = set.filter(function (r) { return !gone.has(String(r.id)); });
       render();
     }
@@ -19520,11 +19538,10 @@
       if (!confirmed) return;
       deleteBtn.disabled = true;
       deleteBtn.classList.add('loading');
-      const out = await pmPost('/api/plugmaster/delete', { id: rec.id });
+      const gone = await pmDeleteRecords([rec]);
       deleteBtn.disabled = false;
       deleteBtn.classList.remove('loading');
-      if (!out.success) { Toast.error('Delete Failed', out.message || 'The record could not be deleted.'); return; }
-      Toast.success('Plug Master Deleted', 'Record #' + rec.id + ' was deleted.');
+      if (!gone.size) return;
       releaseWatch();
       if (hooks && hooks.cancel) hooks.cancel();
     });
