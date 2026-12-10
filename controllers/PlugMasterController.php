@@ -386,7 +386,7 @@ final class PlugMasterController
         $sync = is_array($input['sync'] ?? null) ? $input['sync'] : [];
         $synced = null;
         $before = $this->plugs->find($id) ?? [];
-        $error = $this->plugs->update($id, $fields, $this->user(), $sync, $this->maySupplementary(), $synced);
+        $error = $this->plugs->update($id, $fields, $this->user(), $sync, $this->maySupplementary(), $synced, $this->typedNames($input['typed'] ?? []));
         if ($error !== null) {
             $this->json(['success' => false, 'message' => $error], 422);
         }

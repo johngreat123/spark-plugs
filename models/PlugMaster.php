@@ -1203,7 +1203,9 @@ final class PlugMaster
                 }
                 return array_values(array_unique($out));
             };
-            $wanted = $one ? [$by] : self::FAMLINE_SEARCH_COLUMNS;
+            // 'any' (Edit all's plug search): every plug column, not only the OEM ones.
+            $wanted = $one ? [$by] : ($by === 'any'
+                ? array_merge(self::FAMLINE_SEARCH_COLUMNS, array_keys(self::FAMLINE_PLUGS)) : self::FAMLINE_SEARCH_COLUMNS);
             $columns = $real($wanted);
             $plugs = $real(array_keys(self::FAMLINE_PLUGS));
             if ($columns === [] || $plugs === []) {
@@ -2546,13 +2548,28 @@ final class PlugMaster
         // An AF Part No typed on Edit (user, 2026-12-07: "when I enter the AF
         // Part No, e.g. BDPR5F-11, automatically fetch the price"): its own
         // price, not the one apref's AF Part No has - unless Price was typed
-        // too. One the price history does not list leaves Price empty.
+        // too. One the price history does not list keeps the price it has: the
+        // box's, as the form shows it (user, 2026-12-10).
         $typedAf = in_array('afpartno', $over, true) && array_key_exists('afpartno', $data);
         if ($typedAf && !in_array('price', $over, true)) {
             $p = ($f['afpartno'] ?? '') !== '' ? $this->priceFor((string) $f['afpartno'], (string) ($f['probrand'] ?? '')) : null;
-            $f['price'] = $p['price'] ?? '';
+            if ($p !== null && $p['price'] !== '') {
+                $f['price'] = $p['price'];
+            } elseif (array_key_exists('price', $data)) {
+                $f['price'] = trim((string) $data['price']);
+                if (mb_strlen($f['price']) > self::TEXT_MAX) {
+                    return ['fields' => [], 'error' => 'price is longer than ' . self::TEXT_MAX . ' characters.'];
+                }
+            } else {
+                unset($f['price']);
+            }
             if ($p !== null && trim((string) ($f['probrand'] ?? '')) === '' && !in_array('probrand', $over, true)) {
                 $f['probrand'] = $p['probrand'];
+            }
+            // Found with its price: in stock, unless Stock was chosen too. Not
+            // found, Stock stays as it is (user, 2026-12-10).
+            if ($p !== null && $p['price'] !== '' && !in_array('stock', $over, true)) {
+                $f['stock'] = 'Yes';
             }
         }
 
@@ -3647,20 +3664,21 @@ final class PlugMaster
      * Some fields of a stored record (Edit all, Duplicate's grid), under the
      * same rules as the stages. $sync: the records ticked to take its Stage 1
      * changes (saveStage()); $synced then says what was done with them.
+     * $typed: the automatic boxes typed over in Edit all, kept as typed.
      *
      * @param array<string, mixed> $data
      * @param array<string, mixed> $sync
      * @param array<string, mixed>|null $synced
      * @return string|null the reason it was refused, or null once saved
      */
-    public function update(int $id, array $data, string $user = '', array $sync = [], bool $suppOk = false, ?array &$synced = null): ?string
+    public function update(int $id, array $data, string $user = '', array $sync = [], bool $suppOk = false, ?array &$synced = null, array $typed = []): ?string
     {
         $current = $this->find($id);
         if ($current === null) {
             return 'The record could not be updated — it may have been deleted.';
         }
         // A plug not picked again keeps its details, typed over on Edit or not.
-        $prep = $this->prepare($data, $current, []);
+        $prep = $this->prepare($data, $current, $typed);
         if ($prep['error'] !== null) {
             return $prep['error'];
         }

@@ -13377,6 +13377,11 @@
   const PM_AUTOPLUS_STAGE = 2;
   // The stages that repeat Stage 1's VIN and VFAM at their top.
   const PM_VEHICLE_STAGES = [2];
+  // Edit's third section (send: PlugMaster::NOTES_STAGE). Data Source,
+  // Personnel and Note are not on the form (user, 2026-12-10): the server
+  // keeps or fills them on every save (PlugMaster::stampFor()).
+  const PM_WHOLESALE_SECTION = { n: 3, send: 4, title: 'Wholesale', note: 'Left empty, Wholesale Price is saved as n/a.',
+    fields: ['wholesaleprice'], columns: ['wholesaleprice'] };
   const PM_FIELDS = [];
   PM_STAGES.forEach(function (s) { PM_FIELDS.push.apply(PM_FIELDS, s.columns); });
   PM_FIELDS.push.apply(PM_FIELDS, PM_NOTES);
@@ -14107,6 +14112,7 @@
         message: '<strong>' + records.length + ' plug master records</strong> have ' + escHtml(q) + '. Pick the one to edit.',
         columns: PM_PICK_COLUMNS,
         rows: records.slice().sort(pmByVinRef),
+        useLabel: 'Edit',
         allLabel: 'Edit all ' + records.length + ' records'
       });
       if (token !== viewToken) return;
@@ -14433,6 +14439,24 @@
   function pmLineValue(line, by){
     return by === 'plug_ngk_oem' ? line.ngk_oem : by === 'plug_denso_oem' ? line.denso_oem : line.oem_no;
   }
+  // The vehicle's own plugdetails row (rows) holding line's value in the Lookup
+  // Type, with plugs - the one of OEM No oem first; null when none.
+  function pmOwnRowFor(rows, line, by, oem){
+    const want = pmPlain(pmLineValue(line, by));
+    if (!want || !rows.length) return null;
+    const holds = rows.filter(function (l) { return pmPlain(pmLineValue(l, by)) === want && (l.plugs || l.options || []).length; });
+    const cur = pmPlain(oem);
+    return holds.find(function (l) { return cur && pmPlain(l.oem_no) === cur; }) || holds[0] || null;
+  }
+  // The plug a Lookup Type names on a line: plug_ngk_oem or plug_denso_oem are
+  // that plug; oem_no names none.
+  function pmPlugOfColumn(line, by){
+    const part = by === 'plug_ngk_oem' ? line.ngk_oem : by === 'plug_denso_oem' ? line.denso_oem : '';
+    const maker = by === 'plug_ngk_oem' ? 'NGK-' : 'DENSO-';
+    if (!part) return [];
+    const same = line.options.filter(function (o) { return pmPlain(o.part) === pmPlain(part); });
+    return same.filter(function (o) { return o.value.indexOf(maker) === 0; }).concat(same);
+  }
   // Lines matching what is typed, the closest first (rankMatches()): in the
   // Lookup Type's column, or with none any of the three it searches. Each rank
   // A to Z by the value shown, a value's rows in table order.
@@ -14718,7 +14742,23 @@
     return record.concat(rest);
   }
   function pmDupGridHtml(rows, headTool, opts){
-    const cols = opts && opts.record ? pmDupRecordColumns() : pmDupColumns();
+    let cols = opts && opts.record ? pmDupRecordColumns() : pmDupColumns();
+    // opts.typeable (Edit all, user 2026-12-10): every automatic box can be
+    // typed in, as on the single form - all but VIN, FamRef and VIN Year.
+    if (opts && opts.typeable) {
+      cols = cols.map(function (c) {
+        if (PM_MANUAL.indexOf(c.key) !== -1) return Object.assign({}, c, { kind: c.key === 'stock' ? 'yesno' : 'input' });
+        return c.kind === 'auto' ? Object.assign({}, c, { kind: 'locked' }) : c;
+      });
+      // The plug lookup comes first in Plug Details, as on the single form:
+      // what it fills is beside it.
+      const from = cols.findIndex(function (c) { return c.key === 'crossrefno'; });
+      const to = cols.findIndex(function (c) { return c.group === cols[from].group; });
+      const cross = Object.assign({}, cols[from], { groupStart: true });
+      cols[to] = Object.assign({}, cols[to], { groupStart: false });
+      cols.splice(from, 1);
+      cols.splice(to, 0, cross);
+    }
     const head = '<th class="ea-rowhead">' + (headTool || '') + '</th>' + cols.map(function (c) {
       const tag = c.kind === 'lookup' || c.kind === 'cross' ? 'Lookup' : c.kind === 'auto' ? 'Auto' : '';
       return '<th class="' + (c.groupStart ? 'ea-gstart' : '') + '" title="' + escHtml(c.label + ' (' + c.key + ')') + '">'
@@ -14743,14 +14783,24 @@
             control = '<div class="ea-combo" id="' + r.prefix + '-combo-' + c.key + '"></div>';
           } else if (c.kind === 'cross') {
             // Filled from the row's plugdetails plugs once they are in (pmDupRow).
-            control = '<select id="' + r.prefix + '-crossrefno" class="ea-input" disabled>'
-              + pmCrossOptionsHtml(null, raw, 'Looking up plugdetails…') + '</select>';
+            const typeable = !!(opts && opts.typeable);
+            control = '<select id="' + r.prefix + '-crossrefno" class="ea-input" disabled' + (typeable ? ' hidden' : '') + '>'
+              + pmCrossOptionsHtml(null, raw, 'Looking up plugdetails…') + '</select>'
+              // Edit all: the single form's two boxes, Lookup Type and the
+              // search (pmDupRow's typeable); the select only holds the pick.
+              + (typeable ? '<div class="ea-plug"><select id="' + r.prefix + '-crossby" class="ea-input ea-plug-by" aria-label="Lookup Type" title="Lookup Type">'
+                + '<option value="">All plugs</option>'
+                + PM_SEARCH_BY.map(function (by) { return '<option value="' + by + '">' + PM_SEARCH_LABELS[by] + '</option>'; }).join('')
+                + '<option value="' + PM_BY_HAND + '">Manual</option></select>'
+                + '<input type="text" id="' + r.prefix + '-crosshand" class="ea-input ea-plug-q" value="' + escHtml(raw)
+                + '" placeholder="Click or type to pick" title="' + escHtml(raw) + '" aria-label="Cross Ref No" role="combobox" aria-autocomplete="list" aria-expanded="false"'
+                + ' maxlength="100" autocomplete="off" spellcheck="false"></div>' : '');
           } else if (c.kind === 'yesno') {
             // Stock: Yes / No, one radio pair per row (read by pmDupRow's collect()).
             control = pmYesNoHtml(r.prefix + '-' + c.key, r.values[c.key], '', 'pm-yesno-grid');
-          } else if (c.kind === 'auto' || PM_DUP_LOCKED.indexOf(c.key) !== -1) {
-            // Duplicate (opts.record): VIN greyed as fixed, like the Record group.
-            const fixed = opts && opts.record && PM_DUP_LOCKED.indexOf(c.key) !== -1;
+          } else if (c.kind === 'auto' || c.kind === 'locked' || PM_DUP_LOCKED.indexOf(c.key) !== -1) {
+            // Duplicate (opts.record) and Edit all: greyed as fixed, like the Record group.
+            const fixed = c.kind === 'locked' || (opts && (opts.record || opts.typeable) && PM_DUP_LOCKED.indexOf(c.key) !== -1);
             control = '<input type="text" id="' + r.prefix + '-' + c.key + '" data-col="' + c.key + '" class="ea-input ea-auto'
               + (fixed ? ' ea-locked' : '') + (c.key === 'vin' ? ' ea-vin' : '') + '" value="' + escHtml(raw) + '" readonly tabindex="-1"'
               + (fixed ? ' title="Not editable"' : '') + '>';
@@ -14765,12 +14815,253 @@
     return '<div class="ea-scroll' + (opts && opts.record ? '' : ' dup-grid') + '"><table class="ea-table"><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table></div>';
   }
 
+  // A grid row's plug list, under its search box - the single form's lookup,
+  // once per row. opts.by(): the Lookup Type. '' lists the VIN's own plugs
+  // (opts.own()), else every plug or OEM number in plugdetails holding what is
+  // typed; a type lists that column, a page at a time; Manual lists nothing.
+  // opts.onPick({ line, option }): option is null for a Lookup Type's value,
+  // whose plug is still to be picked. The list is on the page itself, so the
+  // table's own scrolling never cuts it off.
+  let pmPlugSuggestNo = 0;
+  function pmPlugSuggest(input, opts){
+    const id = 'pm-gs-' + (++pmPlugSuggestNo);
+    const SCROLL_HINT = 'Scroll for more, or keep typing to narrow them.';
+    let menu = null;
+    let items = [];
+    let at = -1;
+    let timer = 0;
+    let token = 0;
+    let busy = false;      // an answer on its way
+    let enter = false;     // Enter pressed before it came
+    let next = null;       // a Lookup Type's next page: its offset,
+    let nextQ = '';        // ... what it was searched for
+    let paging = false;    // ... and whether it is on its way
+    function close(){
+      clearTimeout(timer);
+      timer = 0;
+      token++;
+      if (menu) menu.remove();
+      menu = null;
+      items = [];
+      at = -1;
+      busy = false;
+      enter = false;
+      next = null;
+      paging = false;
+      input.setAttribute('aria-expanded', 'false');
+      input.removeAttribute('aria-activedescendant');
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', onScroll);
+    }
+    // The page or the table scrolled: the list follows its box, and goes once
+    // the box is out of sight.
+    function onScroll(e){
+      if (!menu || menu.contains(e.target)) return;
+      const r = input.getBoundingClientRect();
+      const wrap = input.closest('.ea-scroll');
+      const w = wrap ? wrap.getBoundingClientRect() : { left: 0, right: window.innerWidth };
+      if (r.bottom < 0 || r.top > window.innerHeight || r.right < w.left || r.left > w.right) close();
+      else place();
+    }
+    function place(){
+      const r = input.getBoundingClientRect();
+      const w = Math.min(Math.max(r.width, 280), window.innerWidth - 16);
+      const below = window.innerHeight - r.bottom - 12;
+      const h = Math.min(252, Math.max(below, r.top - 12));
+      menu.style.width = w + 'px';
+      menu.style.maxHeight = h + 'px';
+      menu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + 'px';
+      menu.style.top = (below >= Math.min(h, menu.offsetHeight) ? r.bottom + 4 : Math.max(8, r.top - 4 - Math.min(h, menu.offsetHeight))) + 'px';
+    }
+    function valueOf(c){ return c.option ? c.option.value : String(pmLineValue(c.line, opts.by()) || ''); }
+    function paint(text){
+      if (!menu) {
+        menu = document.createElement('div');
+        menu.className = 'pm-suggest pm-suggest-grid';
+        menu.id = id;
+        menu.setAttribute('role', 'listbox');
+        menu.setAttribute('aria-label', 'Plugs found in plugdetails');
+        menu.addEventListener('mousedown', function (e) { e.preventDefault(); });
+        menu.addEventListener('click', function (e) {
+          const tr = e.target.closest('.pm-sg-row');
+          if (tr) pick(Number(tr.getAttribute('data-i')));
+        });
+        menu.addEventListener('scroll', function () { if (menu && pmNearEnd(menu)) more(); });
+        document.body.appendChild(menu);
+        input.setAttribute('aria-controls', id);
+        input.setAttribute('aria-expanded', 'true');
+        window.addEventListener('scroll', onScroll, true);
+        window.addEventListener('resize', onScroll);   // a phone's keyboard opening, too
+      }
+      menu.innerHTML = (items.length ? '<table class="pm-sg-table" role="presentation"><tbody>' + items.map(function (c, i) {
+        const under = c.option ? 'OEM No ' + (c.line.oem_no || '—') + (c.line.vehicle ? ' · ' + c.line.vehicle : '')
+          : c.line.infam === false ? 'Not in plugdetails — no plugs' : '';
+        return '<tr class="pm-sg-row" id="' + id + '-' + i + '" data-i="' + i + '" role="option" aria-selected="false"><td><strong>' + escHtml(valueOf(c)) + '</strong>'
+          + (under ? '<span class="pm-sg-plugs">' + escHtml(under) + '</span>' : '') + '</td></tr>';
+      }).join('') + '</tbody></table>' : '') + (text ? '<div class="pm-sg-foot">' + escHtml(text) + '</div>' : '');
+      place();
+    }
+    function pick(i){
+      const c = items[i];
+      close();
+      if (c) opts.onPick(c);
+    }
+    // The plugs of the VIN's rows, then their own OEM numbers.
+    function ownChoices(q){
+      const lines = opts.own();
+      const want = pmPlain(q);
+      const nos = pmUniqueBy(lines.filter(function (l) { return String(l.oem_no || '').trim(); }), function (l) { return l.oem_no; })
+        .filter(function (l) { return pmPlain(l.oem_no).indexOf(want) !== -1; })
+        .map(function (l) { return { line: l, option: { value: String(l.oem_no).trim(), part: '', own: false } }; });
+      return pmPlugChoices(lines, q).concat(nos);
+    }
+    // What text finds: { items, next, text, none, failed }.
+    async function look(text){
+      const by = opts.by();
+      const lost = function (d) { return { items: [], failed: true, text: (d && d.error) || 'The search could not reach the server.' }; };
+      if (by) {
+        const d = await pmFamlineSearch(text, by, true);
+        if (d === undefined || d.error) return lost(d);
+        const lines = d.match && Array.isArray(d.lines) ? d.lines : [];
+        return {
+          items: (text ? lines : pmMatchLines(lines, '', by)).map(function (l) { return { line: l, option: null }; }),
+          next: pmNextPage(d), none: !lines.length,
+          text: lines.length ? '' : !text ? 'Nothing is listed in ' + PM_SEARCH_LABELS[by] + '.'
+            : 'Not in ' + PM_SEARCH_LABELS[by] + ': kept as the Cross Ref No only.'
+        };
+      }
+      const own = opts.own().length ? ownChoices(text) : [];
+      if (own.length) return { items: own, text: '' };
+      // A Cross Ref No names its maker first (NGK-BKR6EIX); plugdetails lists the plug alone.
+      const q = text.replace(/^(ngk|denso)[\s-]+/i, '');
+      if (pmPlain(q).length < 2) return { items: [], text: 'Type a plug or an OEM number.', none: pmPlain(q) !== '' };
+      const d = await pmFamlineSearch(q, 'any', false);
+      if (d === undefined || d.error) return lost(d);
+      const lines = d.match && Array.isArray(d.lines) ? d.lines : [];
+      const byOem = lines.filter(function (l) { return pmPlain(l.oem_no).indexOf(pmPlain(q)) !== -1; });
+      const seen = {};
+      const same = pmPlugChoices(lines, q).concat(pmPlugChoices(byOem)).filter(function (c) {
+        const k = pmPlain(c.line.oem_no) + '|' + pmPlain(c.option.value);
+        if (seen[k]) return false;
+        seen[k] = true;
+        return true;
+      });
+      return {
+        items: same.slice(0, 60), none: !same.length,
+        text: !same.length ? 'Not in plugdetails: kept as the Cross Ref No only.'
+          : d.more || same.length > 60 ? 'Keep typing to narrow them.' : ''
+      };
+    }
+    // whole: everything there is, whatever the box shows (a click in it).
+    async function run(whole){
+      clearTimeout(timer);
+      timer = 0;
+      if (opts.by() === PM_BY_HAND) { close(); return; }
+      const q = whole === true && (opts.by() || opts.own().length) ? '' : input.value.trim();
+      const mine = ++token;
+      busy = true;
+      paging = false;
+      if (!menu) paint('Searching…');
+      const got = await look(q);
+      if (mine !== token) return;
+      busy = false;
+      if (!input.isConnected || document.activeElement !== input) { close(); return; }
+      items = got.items;
+      next = got.next == null ? null : got.next;
+      nextQ = q;
+      at = -1;
+      input.removeAttribute('aria-activedescendant');
+      paint(got.text || (next != null ? SCROLL_HINT : ''));
+      menu.scrollTop = 0;
+      // What was typed is the first one listed, and the only one of it: the row Enter picks.
+      const same = function (c) {
+        return !!c && [valueOf(c), c.option && c.option.part].some(function (v) { return v && pmPlain(v) === pmPlain(q); });
+      };
+      if (q && same(items[0]) && (opts.by() || !same(items[1]))) move(1);
+      if (next != null && pmNoScroll(menu)) more();
+      if (enter) { enter = false; onEnter(); }
+    }
+    // A Lookup Type's next page, added below as its list is scrolled.
+    async function more(){
+      if (!menu || paging || next == null) return;
+      const mine = token;
+      const by = opts.by();
+      paging = true;
+      const d = await pmFamlineSearch(nextQ, by, true, next);
+      if (mine !== token || !menu) return;
+      paging = false;
+      next = pmNextPage(d);
+      const key = function (l) { return (l.oems_id || 0) + '|' + (l.id || 0) + '|' + pmPlain(pmLineValue(l, by)); };
+      const seen = new Set(items.map(function (c) { return key(c.line); }));
+      if (d && d.match && Array.isArray(d.lines)) pmMatchLines(d.lines, '', by).forEach(function (l) {
+        if (!seen.has(key(l))) { seen.add(key(l)); items.push({ line: l, option: null }); }
+      });
+      const top = menu.scrollTop;
+      paint(d === undefined ? 'The next rows could not be read. Type to narrow the list.' : next != null ? SCROLL_HINT : '');
+      mark(false);
+      menu.scrollTop = top;
+    }
+    function mark(scroll){
+      menu.querySelectorAll('.pm-sg-row').forEach(function (tr, i) {
+        tr.classList.toggle('is-on', i === at);
+        tr.setAttribute('aria-selected', String(i === at));
+        if (scroll && i === at) tr.scrollIntoView({ block: 'nearest' });
+      });
+      if (at >= 0) input.setAttribute('aria-activedescendant', id + '-' + at);
+    }
+    function move(step){
+      at = at < 0 ? (step > 0 ? 0 : items.length - 1) : (at + step + items.length) % items.length;
+      mark(true);
+      if (step > 0 && at >= items.length - 3) more();
+    }
+    // Enter with text not picked yet: the first row is marked, for the next
+    // Enter to pick; nothing found, the text is kept (opts.onNone()).
+    function onEnter(){
+      if (timer || busy) { enter = true; if (timer) run(); return; }
+      if (at >= 0) pick(at);
+      else if (items.length) move(1);
+      else if (menu) { close(); opts.onNone(); }
+      else { enter = true; run(); }
+    }
+    input.addEventListener('click', function () { if (!menu) run(true); });
+    input.addEventListener('blur', close);
+    input.addEventListener('keydown', function (e) {
+      if (opts.by() === PM_BY_HAND) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (menu && items.length) move(e.key === 'ArrowDown' ? 1 : -1);
+        else run(true);
+      } else if (e.key === 'Enter' && (at >= 0 || opts.waiting())) {
+        e.preventDefault();
+        e.stopPropagation();
+        onEnter();
+      } else if (e.key === 'Escape' && menu) {
+        e.stopPropagation();
+        close();
+      }
+    });
+    return {
+      close: close,
+      look: look,
+      open: function () { run(true); },
+      search: function () { clearTimeout(timer); timer = setTimeout(run, 150); }
+    };
+  }
+
   // One grid row's Stage 2: its VIN's plugdetails row fills the Auto columns, and
   // its Cross Ref No is picked from that row's plugs — OEM Flag follows the
   // pick (pmFamlinePick). Each row looks up its own VIN, so the
   // source and the copy never read each other.
   // onChange (optional) fires after a Cross Ref No pick.
-  function pmDupRow(prefix, values, onChange){
+  // opts.typeable (Edit all): the automatic boxes typed over are named with
+  // the save (typedNames()) and kept as typed until another plug is picked,
+  // its plug is found by Lookup Type or typed (Manual), as on the single form,
+  // and a typed AF Part No brings its price. opts.say(text, warn): what a
+  // look-up found. opts.dirty(), opts.clean(): whether the row has a change
+  // waiting, and that it has none after all.
+  function pmDupRow(prefix, values, onChange, opts){
+    const typeable = !!(opts && opts.typeable);
+    const say = (opts && opts.say) || function () {};
     const notify = function () { if (typeof onChange === 'function') onChange(); };
     const rowEl = document.getElementById(prefix + '-row');
     const crossEl = document.getElementById(prefix + '-crossrefno');
@@ -14795,6 +15086,200 @@
     let apToken = 0;
     let apPending = Promise.resolve();
     function applyAutoplusPending(){ return apPending; }
+
+    // ---- typed over (Edit all) ----
+    let typed = {};
+    const handEl = typeable ? document.getElementById(prefix + '-crosshand') : null;
+    const byEl = typeable ? document.getElementById(prefix + '-crossby') : null;
+    function box(k){ return document.getElementById(prefix + '-' + k); }
+    // ---- the plug lookup (user, 2026-12-10: the single form's, in every row) ----
+    // Lookup Type and the search box. A plug picked fills the row from its
+    // plugdetails and apref rows. What plugdetails does not have, or Manual, is
+    // the Cross Ref No only: the other boxes keep what they show, and are
+    // saved so (by_hand).
+    let ownFam = null;       // plugdetails' rows of this VIN
+    let inForce = String(values.crossrefno || '').trim();   // the Cross Ref No the row has now
+    let found = null;        // a plug picked from a search: { line, option }
+    let hand = false;        // the Cross Ref No in force was typed
+    let filled = false;      // the boxes were filled by a pick since the last save
+    let waiting = false;     // text in the box not picked or kept yet
+    let wasClean = false;    // ... and nothing else on the row was waiting before it
+    let settling = Promise.resolve();
+    function stored(){ return String(values.crossrefno || '').trim(); }
+    function showPlug(v){
+      waiting = false;
+      handEl.value = v;
+      handEl.title = v;
+      handEl.removeAttribute('data-wait');
+    }
+    function useHand(text){
+      inForce = text;
+      found = null;
+      repick = false;
+      apToken++;   // an apref answer on its way is for the last plug
+      hand = filled || text !== stored();
+      fam = hand ? null : ownFam;
+      pmFillCross(crossEl, fam, text, '', values.oemno);
+      waiting = false;
+      handEl.title = text;
+      handEl.removeAttribute('data-wait');
+    }
+    // Not in plugdetails: kept as typed.
+    function keepTyped(text){
+      const v = text.trim().replace(/\s+/g, ' ');
+      useHand(v);
+      showPlug(v);
+      const empty = PM_AUTO.concat(PM_AUTOPLUS).every(function (k) { return k === 'stock' || !box(k) || !box(k).value.trim(); });
+      // Nothing to keep: apref may still have the plug.
+      if (empty) applyAutoplus().then(notify);
+      notify();
+      say(v + ' is not in plugdetails: kept as the Cross Ref No only, the other boxes stay as they are');
+    }
+    // Nothing picked: the box shows the plug the row has.
+    function putBack(text){
+      showPlug(inForce);
+      if (wasClean && opts.clean) opts.clean();
+      if (text) say(text, true);
+    }
+    function takePlug(c){
+      found = c;
+      hand = false;
+      filled = true;
+      inForce = c.option.value;
+      fam = { step: 'oem', lines: [c.line] };
+      pmFillCross(crossEl, fam, '', '');
+      pmSelectCross(crossEl, c.option.value, c.line.oem_no);
+      showPlug(inForce);
+      crossEl.dispatchEvent(new Event('change', { bubbles: true }));
+      say('filled from plugdetails: ' + c.option.value + (c.line.oem_no ? ', OEM No ' + c.line.oem_no : ''));
+    }
+    // A Lookup Type's value: its plugs open in the pop-up, as on the single form.
+    async function takeLine(line, by){
+      const value = String(pmLineValue(line, by) || '');
+      if (line.infam === false) {
+        if (by !== 'oem_no') { keepTyped(value); return; }
+        // In OEMS, not in plugdetails: a real OEM number, with no plug.
+        const no = pmCode(value);
+        filled = true;
+        useHand(no);
+        typed = {};
+        priceDrop();
+        showPlug(no);
+        PM_AUTO.forEach(function (k) { setAuto(k, k === 'oemno' ? no : ''); });
+        applyAutoplus().then(notify);
+        notify();
+        say(no + ' is in OEMS but has no plugs in plugdetails: only OEM No is filled', true);
+        return;
+      }
+      line = pmOwnRowFor(ownFam ? ownFam.lines : [], line, by, box('oemno').value) || line;
+      const choices = (line.plugs || line.options).map(function (o) { return { line: line, option: o }; });
+      const first = pmPlugOfColumn(line, by)[0] || line.options.filter(function (o) { return o.own; })[0] || line.options[0];
+      if (!choices.length || !first) { putBack(value + ' has no plugs in plugdetails'); return; }
+      const chosen = choices.length === 1 ? choices[0]
+        : await pmPlugPopup('Pick the plug for ' + PM_SEARCH_LABELS[by].replace(/ Lookup$/, '') + ' ' + value, choices, first.value);
+      if (!rowEl.isConnected) return;
+      if (chosen) takePlug(chosen);
+      else putBack('no plug picked');
+      handEl.focus();
+    }
+    const list = handEl ? pmPlugSuggest(handEl, {
+      by: function () { return byEl.value; },
+      own: function () { return ownFam ? ownFam.lines : []; },
+      waiting: function () { return waiting; },
+      onPick: function (c) {
+        if (!waiting) wasClean = !(opts.dirty && opts.dirty());
+        waiting = false;
+        if (c.option) takePlug(c);
+        else takeLine(c.line, byEl.value);
+      },
+      onNone: function () { if (waiting) keepTyped(handEl.value); }
+    }) : null;
+    // Text left in the box: kept when plugdetails has nothing for it; when it
+    // does, one of those is to be picked, so the row keeps its plug.
+    function settleText(){
+      if (!waiting) return settling;
+      const text = handEl.value.trim();
+      waiting = false;
+      if (!text || text === inForce) { putBack(''); return settling; }
+      settling = (async function () {
+        const got = await list.look(text);
+        if (!rowEl.isConnected || waiting || handEl.value.trim() !== text) return;
+        if (got.none) { keepTyped(text); return; }
+        putBack(got.failed ? got.text : text + ' was not picked from the list, so the plug did not change');
+        if (!got.failed) Toast.warning('Plug Not Picked', '“' + escHtml(text) + '” is in plugdetails. Pick it from the list, or choose <strong>Manual</strong> to type it.');
+      })();
+      return settling;
+    }
+    if (handEl) {
+      handEl.addEventListener('input', function () {
+        if (byEl.value === PM_BY_HAND) { useHand(handEl.value.trim().replace(/\s+/g, ' ')); return; }
+        if (!waiting) wasClean = !(opts.dirty && opts.dirty());
+        waiting = true;
+        handEl.setAttribute('data-wait', '1');   // Enter settles this first (pmEditAll)
+        list.search();
+      });
+      handEl.addEventListener('blur', function (e) { if (e.relatedTarget !== byEl) settleText(); });
+      byEl.addEventListener('change', function (e) {
+        e.stopPropagation();   // not a change to the record
+        if (waiting) putBack('');
+        list.close();
+        handEl.placeholder = byEl.value === PM_BY_HAND ? 'Type the number' : 'Click or type to pick';
+        handEl.focus();
+        handEl.select();
+        if (byEl.value !== PM_BY_HAND) list.open();
+      });
+    }
+    let priceTimer = 0;
+    let priceToken = 0;
+    let priceWaiting = false;
+    let afStock = false;   // an AF Part No typed, and no Stock chosen since
+    let pricePending = Promise.resolve();
+    function priceSoon(){
+      clearTimeout(priceTimer);
+      priceWaiting = true;
+      priceTimer = setTimeout(priceNow, 450);
+    }
+    function priceDrop(){ clearTimeout(priceTimer); priceWaiting = false; priceToken++; }
+    // The price in the price history replaces the one in the row; an AF Part
+    // No it does not list leaves the row's price alone (user, 2026-12-10).
+    function priceNow(){
+      clearTimeout(priceTimer);
+      priceWaiting = false;
+      const token = ++priceToken;
+      const af = pmCode(box('afpartno').value);
+      if (af.length < 3) return pricePending;
+      pricePending = (async function () {
+        const d = await pmGet('/api/plugmaster/price?afpartno=' + encodeURIComponent(af) + '&probrand=' + encodeURIComponent(box('probrand').value.trim()));
+        if (token !== priceToken || !rowEl.isConnected) return;
+        if (!d || typeof d.found !== 'boolean') { say('The price of ' + af + ' could not be looked up.', true); return; }
+        const price = String(d.price || '');
+        if (d.found && price !== '') {
+          setAuto('price', price);
+          delete typed.price;
+          // Found with its price: in stock. Not found, Stock stays (user, 2026-12-10).
+          if (afStock) { pmYesNoWrite(rowEl, prefix + '-stock', 'Yes'); typed.stock = true; }
+          if (!box('probrand').value.trim() && !typed.probrand) setAuto('probrand', d.probrand);
+          say('Price of ' + af + ': ' + price);
+        } else {
+          const kept = box('price').value.trim();
+          say(af + ' is not in the price history' + (kept ? ' — price ' + kept + ' kept' : ''), true);
+        }
+      })();
+      return pricePending;
+    }
+    if (typeable && rowEl) {
+      rowEl.addEventListener('input', function (e) {
+        const k = e.target.getAttribute('data-col') || '';
+        if (PM_MANUAL.indexOf(k) !== -1) typed[k] = true;
+        if (k === 'vfam' && !typed.vfamlen) setAuto('vfamlen', pmCode(e.target.value).length || '');
+        if (k === 'afpartno' || (k === 'probrand' && box('afpartno').value.trim())) priceSoon();
+        if (k === 'afpartno') afStock = true;
+        if (k === 'price') priceDrop();
+      });
+      rowEl.addEventListener('change', function (e) {
+        if (e.target.classList.contains('pm-yesno-radio')) { afStock = false; typed.stock = true; }
+      });
+    }
     function applyAutoplus(){
       const token = ++apToken;
       apPending = (async function () {
@@ -14813,7 +15298,9 @@
       })();
       return apPending;
     }
-    if (crossEl) crossEl.addEventListener('change', function () { repick = true; applyCross(); applyAutoplus().then(notify); notify(); });
+    if (crossEl) crossEl.addEventListener('change', function () {
+      if (typeable) { typed = {}; afStock = false; priceDrop(); }
+      repick = true; applyCross(); applyAutoplus().then(notify); notify(); });
 
     // The plugs to pick from; nothing on the row changes until one is.
     (async function mount(){
@@ -14821,6 +15308,10 @@
       const vinEl = document.getElementById(prefix + '-vin');
       fam = await pmFamline(vinEl ? vinEl.value : values.vin);
       if (!rowEl || !rowEl.isConnected) return;
+      ownFam = fam || null;
+      if (byEl && ownFam) byEl.options[0].textContent = 'This VIN’s plugs';
+      // A plug picked or typed while this was on its way stays.
+      if (found || hand) { fam = found ? { step: 'oem', lines: [found.line] } : null; return; }
       if (!fam) {
         fam = null;
         pmFillCross(crossEl, null, stored, 'No plugdetails row for this VIN');
@@ -14831,7 +15322,30 @@
 
     return {
       // A save waits for the apref answer, so what is sent is what shows.
-      settle: function () { return applyAutoplusPending(); },
+      settle: function () { return (handEl ? settleText() : settling).then(applyAutoplusPending).then(function () { return priceWaiting ? priceNow() : pricePending; }); },
+      typedNames: function () { return Object.keys(typed); },
+      // Saved: the row shows what the server stored, and nothing counts as
+      // typed or picked again until it is.
+      saved: function (record) {
+        typed = {};
+        repick = false;
+        if (!record) return;
+        PM_MANUAL.forEach(function (k) { if (k !== 'stock' && record[k] != null) setAuto(k, record[k]); });
+        if (typeable) pmYesNoWrite(rowEl, prefix + '-stock', record.stock);
+        if (handEl) {
+          const now = String(record.crossrefno || '').trim();
+          inForce = now;
+          found = null;
+          hand = false;
+          filled = false;
+          // Typed in the box again meanwhile: that text stays.
+          if (waiting) wasClean = true;
+          else { list.close(); showPlug(now); }
+          // Back to the VIN's own plugs, holding what was stored.
+          fam = ownFam;
+          pmFillCross(crossEl, fam, now, fam ? '' : 'No plugdetails row for this VIN', record.oemno);
+        }
+      },
       problem: function (){ return ''; },
       collect: function (){
         const fields = {};
@@ -14844,6 +15358,12 @@
           const line = pmPickedLine(fam, crossEl);
           if (line) fields.famline_id = line.id;
           if (repick) { fields.repick = 1; fields.repick_ap = 1; }
+        }
+        if (typeable) fields.stock = pmYesNoRead(rowEl, prefix + '-stock');
+        if (handEl) fields.crossrefno = inForce;
+        if (hand) {
+          fields.by_hand = 1;
+          delete fields.famline_id;
         }
         return fields;
       }
@@ -15072,7 +15592,7 @@
     for (const j of jobs) {
       const f = {};
       PM_STAGES[0].columns.forEach(function (k) { f[k] = j.fields[k] == null ? '' : j.fields[k]; });
-      const d = await pmGet('/api/plugmaster/sync-preview?id=' + encodeURIComponent(j.id) + '&typed=&fields=' + encodeURIComponent(JSON.stringify(f)));
+      const d = await pmGet('/api/plugmaster/sync-preview?id=' + encodeURIComponent(j.id) + '&typed=' + encodeURIComponent((j.typed || []).join(',')) + '&fields=' + encodeURIComponent(JSON.stringify(f)));
       if (!d || !d.success) return { error: 'Record #' + j.id + ': ' + ((d && d.message) || 'the related records could not be checked — nothing was saved.') };
       d.label = 'Plug master #' + j.id;
       edits.push(d);
@@ -15619,7 +16139,7 @@
               + '<button type="button" class="ea-icon pmea-delete" data-id="' + escHtml(String(rec.id)) + '" title="Delete this record" aria-label="Delete record ' + escHtml(String(rec.id)) + '">' + EA_BIN_SVG + '</button>'
               + '<button type="button" class="ea-icon pmea-single" data-id="' + escHtml(String(rec.id)) + '" title="Edit this record on its own" aria-label="Edit record ' + escHtml(String(rec.id)) + ' on its own">' + EA_PENCIL_SVG + '</button>'
           };
-        }), '<label class="ea-check" title="Select all records"><input type="checkbox" id="pmea-check-all" aria-label="Select all records"></label>')
+        }), '<label class="ea-check" title="Select all records"><input type="checkbox" id="pmea-check-all" aria-label="Select all records"></label>', { typeable: true })
         + '<div class="ea-foot ea-foot-split"><div class="ea-status-wrap"><span class="ea-status-badge" id="pmea-status">✓ All changes saved</span></div>'
         + '<div class="ea-actions">'
         + '<button type="button" class="btn-danger ea-btn" id="pmea-delete-selected" hidden><span class="btn-label">Delete selected</span><span class="btn-spinner"></span></button>'
@@ -15629,7 +16149,12 @@
       rows = set.map(function (rec) {
         const prefix = 'pmea' + rec.id;
         const row = { id: rec.id, rec: rec, sent: null, busy: false, again: false, dirty: false };
-        row.ctl = pmDupRow(prefix, rec, function () { changed(row); });
+        row.ctl = pmDupRow(prefix, rec, function () { changed(row); }, {
+          typeable: true,
+          say: function (text, warn) { badge(warn ? 'error' : 'pending', '#' + rec.id + ': ' + text); },
+          dirty: function () { return row.dirty; },
+          clean: function () { row.dirty = false; showPending(); }
+        });
         const tr = document.getElementById(prefix + '-row');
         tr.addEventListener('input', function () { changed(row); });
         tr.addEventListener('change', function () { changed(row); });   // Stock's Yes / No
@@ -15643,6 +16168,7 @@
         tr.addEventListener('keydown', function (e) {
           const el = e.target;
           if (e.key !== 'Enter' || !el || el.tagName !== 'INPUT' || el.readOnly) return;
+          if (el.getAttribute('aria-activedescendant') || el.getAttribute('data-wait')) return;   // Enter picks the plug (pmPlugSuggest)
           const combo = el.closest('.searchable-combo');
           if (combo) {
             if (combo.classList.contains('open')) return;
@@ -15693,10 +16219,12 @@
         // The records the rows are mapped to are asked about once, for all of
         // them, then the rows save one after the other.
         const asks = [];
+        const saving = todo.filter(function (r) { return r.busy; }).length;
         for (const r of todo) {
           if (r.busy || !r.dirty) continue;
           await r.ctl.settle();
-          asks.push({ id: r.id, fields: rowFields(r), row: r });
+          if (!r.dirty) continue;   // only text that was not picked: nothing to save
+          asks.push({ id: r.id, fields: rowFields(r), typed: r.ctl.typedNames(), row: r });
         }
         const ask = asks.length ? await pmGridSyncAsk(asks) : { sync: [] };
         if (!formEl.isConnected) return;
@@ -15726,8 +16254,9 @@
         } else {
           showPending();
           if (!todo.length && await suppAskAll()) return;
-          if (todo.length) Toast.success('Plug Master Updated', todo.length + ' record' + (todo.length === 1 ? ' was' : 's were') + ' updated.');
-          else Toast.info('Nothing To Save', 'No changes are waiting in the table.');
+          const n = asks.length + saving;
+          if (n) Toast.success('Plug Master Updated', n + ' record' + (n === 1 ? ' was' : 's were') + ' updated.');
+          else if (!todo.length) Toast.info('Nothing To Save', 'No changes are waiting in the table.');
         }
       });
     }
@@ -15778,14 +16307,16 @@
     async function save(row, sync){
       if (row.busy) { row.again = true; return; }
       await row.ctl.settle();
+      if (!row.dirty) return;   // only text that was not picked
       const problem = row.ctl.problem('Record #' + row.id);
       if (problem) { badge('error', problem + ' — not saved'); return; }
       const fields = rowFields(row);
+      const typed = row.ctl.typedNames();
       const json = JSON.stringify(fields);
       if (json === row.sent) { row.dirty = false; showPending(); return; }
       row.busy = true;
       if (sync === undefined) {
-        const ask = await pmGridSyncAsk([{ id: row.id, fields: fields }]);
+        const ask = await pmGridSyncAsk([{ id: row.id, fields: fields, typed: typed }]);
         if (!formEl.isConnected) return;
         if (!ask || ask.error) {
           row.busy = false;
@@ -15796,7 +16327,9 @@
         sync = ask.sync[0];
       }
       badge('saving', 'Saving record #' + row.id + '…');
-      const out = await pmPost('/api/plugmaster/update', sync ? { id: row.id, fields: fields, sync: pmTicks(sync) } : { id: row.id, fields: fields });
+      const payload = { id: row.id, fields: fields, typed: typed };
+      if (sync) payload.sync = pmTicks(sync);
+      const out = await pmPost('/api/plugmaster/update', payload);
       row.busy = false;
       if (!formEl.isConnected) return;
       if (!out.success) {
@@ -15804,8 +16337,15 @@
       } else {
         row.sent = json;
         // Typed in again while this save was on its way: still to send.
-        if (!row.again) row.dirty = false;
+        const same = JSON.stringify(rowFields(row)) === json;
         if (out.record) Object.assign(row.rec, out.record);
+        if (same) {
+          row.dirty = false;
+          row.ctl.saved(out.record);
+          row.sent = JSON.stringify(rowFields(row));
+        } else {
+          row.dirty = true;
+        }
         if (out.synced) {
           pmPatchSynced(rows, sync, out.synced, function (r) { return 'pmea' + r.id; }, function (r) { return r.rec; });
           pmSyncToast(out.synced);
@@ -15900,7 +16440,7 @@
             return '<td' + (c.mono ? ' class="mono"' : '') + '>' + pmPickCellHtml(c, r) + '</td>';
           }).join('') + '<td class="rp-pick"><button type="button" class="btn-primary pm-use pm-act-btn" data-idx="' + i + '">' + PM_USE_ICON
             + '<span>' + escHtml(opts.useLabel || 'Use this') + '</span></button></td></tr>';
-        }).join('')
+        }).join('').split(PM_USE_ICON).join(opts.useLabel === 'Edit' ? PM_EDIT_ICON : PM_USE_ICON)
         + '</tbody></table></div>'
         + '<div class="modal-actions">'
         + (opts.allLabel ? '<button type="button" class="btn-primary modal-all">' + escHtml(opts.allLabel) + '</button>' : '')
@@ -16083,6 +16623,8 @@
     // stage is a titled section, all open, with the searched record's data
     // showing in all of them at once. Create keeps the stage-by-stage accordion.
     const flat = isEdit || isDup;
+    // Edit also shows the Wholesale Price the record holds (user, 2026-12-10).
+    const STAGES = isEdit ? PM_STAGES.concat([PM_WHOLESALE_SECTION]) : PM_STAGES;
     const init = {};
     PM_FIELDS.forEach(function (k) { init[k] = rec && rec[k] != null ? String(rec[k]) : ''; });
     PM_NOTES.forEach(function (k) { if (pmNotesEmpty(init[k])) init[k] = PM_NA; });
@@ -16104,6 +16646,7 @@
       handPlug = false;
       repickFam = true;
       repickAp = true;
+      afStock = false;
       PM_AUTO.concat(PM_AUTOPLUS).forEach(function (k) { delete typed[k]; });
     }
     const saved = {};      // stage -> its values as last saved (JSON), once saved
@@ -16182,7 +16725,7 @@
         + '<label for="pmc-f-' + k + '">' + esc(k === 'crossrefno' ? 'Original OEM Number' : PM_LABELS[k] || k) + '</label>' + control + '</div>';
     }
 
-    const itemsHtml = PM_STAGES.map(function (s) {
+    const itemsHtml = STAGES.map(function (s) {
       let grid = '';
       // Stage 2 splits: the Cross-Reference Lookup, its rows dropping down from it, on
       // the left; VIN and VFAM at the top of the right, then every auto box —
@@ -16195,6 +16738,12 @@
       const autoNote = '<span data-pm-autonote>can be changed</span>';
       s.fields.forEach(function (k) {
         const side = !split ? '' : rightSide.indexOf(k) !== -1 ? 'right' : 'left';
+        // Edit: the Cross Ref No the record holds, in a box of its own - the
+        // lookup on the left shows the OEM number it was searched by.
+        if (isEdit && k === 'oemflag') {
+          grid += '<div class="edit-field pm-right" id="pmc-wrap-crosshand"><label for="pmc-f-crosshand">Cross Ref No</label>'
+            + '<input type="text" id="pmc-f-crosshand" maxlength="100" autocomplete="off" spellcheck="false"></div>';
+        }
         if (k === 'crossrefno') grid += '<div class="pm-oem-used pm-left" id="pmc-oem-used" aria-live="polite" hidden></div>';
         if (k === PM_AUTO[0]) grid += '<div class="pm-subhead pm-subhead-auto ' + (split ? 'pm-right' : 'full') + '">Filled from plugdetails — ' + autoNote + '</div>';
         if (k === PM_AUTOPLUS[0]) {
@@ -16238,7 +16787,7 @@
       : isEdit ? 'Editing plug master #' + esc(String(rec.id))
       : 'Duplicate of plug master #' + esc(String(rec.id));
     const desc = isCreate ? 'Save each stage in turn — Stage 1 creates the record, Stage 2 adds the plug from plugdetails and apref, with its Specific Price and Preference.'
-      : isEdit ? 'Every box but Plug Fam Ref and VIN Year can be changed — press Enter in a box to save its section, or Update record to save every change.'
+      : isEdit ? 'Enter saves a section; Update record saves all. Plug Fam Ref and VIN Year are locked.'
       : '';   // Duplicate: no description line
     const bottom = isCreate
       ? '<button type="button" class="btn-ghost" id="pmc-new">Start a new record</button>'
@@ -16253,10 +16802,10 @@
     const menusBefore = new Set(document.querySelectorAll('.combo-menu-portal'));
     container.innerHTML = '<div class="panel pm-form-panel" style="margin-top:14px;">'
       + '<h3>' + heading + '</h3>' + (desc ? '<p class="p-desc">' + desc + '</p>' : '')
-      + (flat ? '' : '<div class="supp-stepper pm-stepper">' + PM_STAGES.map(function (s, i) {
+      + (flat ? '' : '<div class="supp-stepper pm-stepper">' + STAGES.map(function (s, i) {
         return '<div class="supp-step" data-pm-step="' + s.n + '"><div class="supp-step-circle">' + s.n + '</div>'
           + '<div class="supp-step-label">' + esc(s.title) + '</div></div>'
-          + (i < PM_STAGES.length - 1 ? '<div class="supp-step-connector" data-pm-conn="' + s.n + '"></div>' : '');
+          + (i < STAGES.length - 1 ? '<div class="supp-step-connector" data-pm-conn="' + s.n + '"></div>' : '');
       }).join('') + '</div>')
       + '<div class="' + (flat ? 'pm-groups' : 'acc-list') + '">' + itemsHtml + '</div>'
       + '<div class="panel-actions" style="margin-top:14px;">' + bottom + '</div>'
@@ -16323,7 +16872,7 @@
     }
     function stageValues(n){
       const out = {};
-      PM_STAGES[n - 1].columns.forEach(function (k) { out[k] = read(k); });
+      STAGES[n - 1].columns.forEach(function (k) { out[k] = read(k); });
       return out;
     }
     function snapshot(n){ return JSON.stringify(stageValues(n)); }
@@ -16332,7 +16881,7 @@
     function stageHasContent(n){
       // Its apref boxes fill themselves too: the pick and what is typed count.
       if (n === PM_PLUG_STAGE) return read('crossrefno') !== '' || PM_STAGE3_TYPED.some(function (k) { return read(k) !== ''; });
-      return PM_STAGES[n - 1].columns.some(function (k) {
+      return STAGES[n - 1].columns.some(function (k) {
         const v = read(k);
         return v !== '' && v !== PM_NA;
       });
@@ -16383,11 +16932,13 @@
     }
     function refreshAll(){
       lockVehicleBoxes();
+      const crossBox = isEdit ? $('#pmc-f-crosshand') : null;
+      if (crossBox && document.activeElement !== crossBox) crossBox.value = read('crossrefno');
       if (isCreate) {
         const wait = notesLocked();
         PM_NOTES.forEach(function (k) { const el = $('#pmc-f-' + k); if (el) el.disabled = wait; });
       }
-      PM_STAGES.forEach(function (s) {
+      STAGES.forEach(function (s) {
         const n = s.n;
         const done = isDone(n);
         const step = root.querySelector('[data-pm-step="' + n + '"]');
@@ -16457,36 +17008,35 @@
       if (isEdit) editTyped(e.target);
       else if (isCreate) markTyped(e.target);
       if (hand) handTyped(e.target);
+      if (e.target.id === 'pmc-f-crosshand') crossTyped(e.target.value);
       // AF Part No typed (Create or Edit): its price, fetched.
       if (!isDup && (e.target.id === 'pmc-f-afpartno' || (e.target.id === 'pmc-f-probrand' && read('afpartno')))) afPriceSoon();
+      if (e.target.id === 'pmc-f-afpartno') afStock = true;
+      if (e.target.id === 'pmc-f-price') { clearTimeout(afPriceTimer); afPriceToken++; }
       changed(stageOf(e.target));
     });
     // ---- Price from a typed AF Part No (user, 2026-12-07: "when I enter the
     // AF Part No, e.g. BDPR5F-11, automatically fetch the price") ----
     // Today's price in the price history for that AF Part No and the Pro
     // Brand (any brand when it has none under it): PlugMaster::priceFor(),
-    // which the save also uses, so what shows is what is stored. A Price the
-    // user typed is never written over; one this put in is replaced as the
-    // AF Part No changes, and emptied when it is not in the price history.
+    // which the save also uses, so what shows is what is stored. A price found
+    // replaces the one in the box; an AF Part No the price history does not
+    // list leaves the box as it is, never emptied (user, 2026-12-10). A Price
+    // typed after the AF Part No stays: the look-up on its way is dropped.
     let afPriceTimer = 0;
     let afPriceToken = 0;
-    let afPriceAuto = '';
+    // An AF Part No typed and found with its price is in stock: Stock turns to
+    // Yes. Not found, it stays as it is; a Stock chosen after it stays too
+    // (user, 2026-12-10).
+    let afStock = false;
     function afPriceSoon(){
       clearTimeout(afPriceTimer);
       afPriceTimer = setTimeout(afPrice, 450);
     }
-    function priceIsOurs(){
-      const cur = read('price');
-      if (typed.price) return false;
-      return isEdit || cur === '' || cur === afPriceAuto;
-    }
     async function afPrice(){
       const af = pmCode(read('afpartno'));
       const token = ++afPriceToken;
-      if (af.length < 3) {
-        if (priceIsOurs() && afPriceAuto && read('price') === afPriceAuto) { write('price', ''); markAuto('price', false); afPriceAuto = ''; changed(PM_AUTOPLUS_STAGE); }
-        return;
-      }
+      if (af.length < 3) return;
       setApNote('Looking up the price of <strong>' + esc(af) + '</strong>&hellip;');
       const d = await pmGet('/api/plugmaster/price?afpartno=' + encodeURIComponent(af) + '&probrand=' + encodeURIComponent(read('probrand')));
       if (token !== afPriceToken || !root.isConnected) return;
@@ -16495,10 +17045,12 @@
         return;
       }
       const price = String(d.price || '');
-      if (priceIsOurs()) {
+      const kept = read('price');
+      if (d.found && price !== '') {
         write('price', price);
-        markAuto('price', price !== '');
-        afPriceAuto = price;
+        markAuto('price', true);
+        delete typed.price;
+        if (afStock) { write('stock', 'Yes'); markAuto('stock', true); typed.stock = true; }
       }
       // An empty Pro Brand takes the one the price is listed under (as the save does).
       if (d.found && !read('probrand') && !typed.probrand) { write('probrand', d.probrand || ''); markAuto('probrand', !!d.probrand); }
@@ -16506,11 +17058,12 @@
         ? 'Price of <strong>' + esc(af) + '</strong>: <strong>' + esc(price) + '</strong>'
           + (d.probrand ? ' (' + esc(d.probrand) + (d.effectivedate ? ', from ' + esc(String(d.effectivedate).slice(0, 10)) : '') + ')' : '')
           + (isEdit ? '. Update record to save it.' : '.')
-        : '<strong>' + esc(af) + '</strong> is not in the price history: no price.', !d.found);
+        : '<strong>' + esc(af) + '</strong> is not in the price history: '
+          + (kept ? 'the price <strong>' + esc(kept) + '</strong> is kept.' : 'type its price if you have it.'), !d.found);
       changed(PM_AUTOPLUS_STAGE);
     }
     root.addEventListener('change', function (e) {
-      if (e.target.id === 'pmc-f-stock') { if (isEdit) editTyped(e.target); else if (isCreate) markTyped(e.target); }
+      if (e.target.id === 'pmc-f-stock') { afStock = false; if (isEdit) editTyped(e.target); else if (isCreate) markTyped(e.target); }
       changed(stageOf(e.target));
     });
     // Edit: an automatic box typed over keeps what was typed; the VIN and VFAM
@@ -16791,7 +17344,7 @@
       recordId = null;
       recordKey = '';
       boundKey = '';
-      PM_STAGES.forEach(function (st) { delete saved[st.n]; delete savedAt[st.n]; delete stageError[st.n]; });
+      STAGES.forEach(function (st) { delete saved[st.n]; delete savedAt[st.n]; delete stageError[st.n]; });
       confirmed = {};
       PM_VEHICLE_STAGES.forEach(function (n) { write('vin' + n, ''); write('vfam' + n, ''); });
       loadFamline('', false);
@@ -16928,13 +17481,31 @@
       oemBy.focus();
     }
     // ---- Manual (user, 2026-11-24: "when manual selected all inputs can be typed")
-    // The number typed is the Cross Ref No, and the OEM No too until that box
-    // is typed in. Chosen by the user, it starts empty (user, 2026-11-27: "if i
-    // select manual the second input data must clear, not fetch data not
-    // mapped with it"): the Search Value box, the Cross Ref No, the OEM No and
-    // every box the last plug filled. quiet (a record already saved by hand,
-    // opened again) keeps what it holds.
-    let handOem = false;
+    // The number typed is the Cross Ref No, never the OEM No (user,
+    // 2026-12-10: "it must not fill the OEM No input because it does not
+    // exist, so the existing data will show there"). Chosen by the user, the
+    // Search Value box starts empty (user, 2026-11-27: "if i select manual the
+    // second input data must clear"); on Create every box the last plug filled
+    // does too, on Edit they keep what the record holds. quiet (a record
+    // already saved by hand, opened again) keeps what it holds.
+    const PLUG_BOXES = PM_AUTO.concat(PM_AUTOPLUS);
+    // The plug boxes as they were before a Lookup Type was chosen or the search
+    // box emptied: both clear them, and a number plugdetails does not have
+    // puts them back. Gone once a plug is picked, or with the vehicle.
+    let heldBoxes = null;
+    function anyPlugBox(){ return PLUG_BOXES.some(function (k) { return k !== 'stock' && read(k) !== ''; }); }
+    function holdBoxes(){
+      // With no plug in force the boxes are already cleared: the last ones held stay.
+      if (!(handPlug || read('crossrefno')) || !anyPlugBox()) return;
+      heldBoxes = {};
+      PLUG_BOXES.forEach(function (k) { heldBoxes[k] = read(k); });
+    }
+    function putBackBoxes(){
+      if (!heldBoxes) return;
+      // A box typed in since keeps what was typed.
+      PLUG_BOXES.forEach(function (k) { if (!typed[k]) { write(k, heldBoxes[k]); markAuto(k, false); } });
+      heldBoxes = null;
+    }
     function setHand(on){
       if (hand === on) return;
       hand = on;
@@ -16950,12 +17521,12 @@
       searchBy = '';
       oemBy.value = PM_BY_HAND;
       if (!quiet) {
-        PM_AUTO.concat(PM_AUTOPLUS).forEach(function (k) { write(k, ''); });
+        if (isCreate) PLUG_BOXES.forEach(function (k) { write(k, ''); });
+        else putBackBoxes();
         write('crossrefno', '');
       }
       const cross = quiet ? read('crossrefno') : '';
       const oem = quiet ? read('oemno') : '';
-      handOem = oem !== '' && pmPlain(oem) !== pmPlain(cross);
       fam = null;
       noMatch = '';
       wantTyped = false;
@@ -16973,7 +17544,7 @@
       showOemUsed();
       plugMsg();
       famNote = quiet ? 'Entered by hand (<strong>Manual</strong>). Every box can be typed over, or choose a Lookup Type to pick a plug.'
-        : '<strong>Manual.</strong> Type the number, then any of the boxes: all of them are saved as typed.';
+        : '<strong>Manual.</strong> Type the number: it is the Cross Ref No only. The other boxes are saved as they show, and each can be typed over.';
       setNote(PM_PLUG_STAGE, famNote);
       changed(PM_PLUG_STAGE);
       if (!quiet) oemQ.focus();
@@ -16982,16 +17553,27 @@
       const v = oemQ.value.trim().replace(/\s+/g, ' ');
       pmFillCross(crossEl, null, v, 'No OEM number', '');
       oemShown = oemQ.value.trim();
-      if (!handOem) write('oemno', pmCode(v));
       showOemUsed();
       plugMsg();
       changed(PM_PLUG_STAGE);
+    }
+    // Edit: the Cross Ref No typed in its own box. The plug boxes stay as they
+    // show, and are saved with it as shown.
+    function crossTyped(text){
+      const v = text.trim().replace(/\s+/g, ' ');
+      crossEl.innerHTML = '<option value=""></option>' + (v ? '<option value="' + esc(v) + '">' + esc(v) + '</option>' : '');
+      crossEl.value = v;
+      handPlug = true;
+      oemAsk = false;
+      apToken++;   // an apref answer on its way is for the last plug
+      if (hand || vinLines.length) { oemQ.value = v; oemShown = v; }
+      plugMsg();
     }
     function handTyped(el){
       const k = String(el.id || '').replace(/^pmc-f-/, '');
       if (PM_AUTO.concat(PM_AUTOPLUS).indexOf(k) === -1) return;
       markAuto(k, false);
-      if (k === 'oemno') { handOem = read('oemno') !== ''; showOemUsed(); }
+      if (k === 'oemno') showOemUsed();
     }
     // Everything entered by hand goes: another vehicle, or another Lookup Type.
     function dropHand(){
@@ -17209,9 +17791,10 @@
       if (hand) { oemMsg.textContent = ''; return; }
       const cross = read('crossrefno');
       // The vehicle's own OEM number is plugdetails', not typed.
-      const typed = !!cross && pmPlain(cross) === pmPlain(read('oemno'))
+      const typed = !!cross && !handPlug && pmPlain(cross) === pmPlain(read('oemno'))
         && !vinLines.concat(vinKeep).some(function (l) { return pmPlain(l.oem_no) === pmPlain(cross); });
       // By Lookup Type the box shows what was searched, not the plug.
+      if (cross && handPlug) { oemMsg.textContent = 'Typed by hand: ' + cross; return; }
       oemMsg.textContent = !cross || !typed && (byNeeded || cross === oemQ.value.trim()) ? ''
         : typed ? 'Typed by hand, not from plugdetails.' : 'Plug: ' + cross;
     }
@@ -17431,7 +18014,7 @@
         if (!q) { oemMsg.textContent = 'Nothing is listed in ' + PM_SEARCH_LABELS[searchBy] + '.'; return; }
         noMatch = q;
         if (wantTyped || away) useTyped(q);
-        else oemMsg.textContent = 'Not in ' + (PM_SEARCH_LABELS[searchBy] || 'plugdetails') + '. Press Enter or click away to keep "' + q + '" as typed.';
+        else oemMsg.textContent = 'Not in ' + (PM_SEARCH_LABELS[searchBy] || 'plugdetails') + '. Press Enter or click away to keep "' + q + '" as the Cross Ref No.';
         return;
       }
       if (away) {
@@ -17460,9 +18043,35 @@
       if (!interim && sgNext != null && pmNoScroll(oemList)) moreSuggest();
       if (all === true) showBoxValue();
     }
-    // Nothing in plugdetails: the number stays as typed, as OEM No and Cross Ref No
-    // (Stage 3 reads that one). Nothing else is known, so the other boxes empty.
+    // Nothing in plugdetails: what was typed is the Cross Ref No and nothing
+    // else (user, 2026-12-10). The OEM No and the other boxes keep what they
+    // held, empty when there was nothing, and are saved as they show (by_hand).
     function useTyped(text){
+      const v = String(text).trim().replace(/\s+/g, ' ');
+      fam = null;
+      noMatch = '';
+      wantTyped = false;
+      oemAsk = false;
+      apToken++;   // an apref answer on its way is for the last plug
+      pmFillCross(crossEl, null, v, 'No OEM number', '');
+      handPlug = true;
+      putBackBoxes();
+      const kept = anyPlugBox();
+      oemQ.value = v;
+      oemShown = v;
+      showOemUsed();
+      plugMsg();
+      famNote = '<strong>' + esc(v) + '</strong> is not in plugdetails: it is saved as the Cross Ref No only. '
+        + (kept ? 'OEM No and the other boxes keep the data they had.' : 'OEM No stays empty; type it if you know it.');
+      setNote(PM_PLUG_STAGE, famNote);
+      changed(PM_PLUG_STAGE);
+      // Nothing to keep: apref may still have the plug.
+      if (kept) setApNote('');
+      else loadAutoplus(v, false);
+    }
+    // An OEM number the OEMS table has and plugdetails does not: a real one,
+    // so it is the OEM No and the Cross Ref No.
+    function useOemsNumber(text){
       const code = pmCode(text);
       fam = null;
       noMatch = '';
@@ -17498,28 +18107,13 @@
       oemShown = oemQ.value;
       closeSuggest();
     }
-    // The plug a column chosen names on this row: plug_ngk_oem or plug_denso_oem
-    // are that plug; oem_no names none.
     // The vehicle's own plugdetails row holding line's value in the column
     // chosen, with plugs - the one of the record's OEM No first; null when
     // none (or the vehicle is not in plugdetails).
     function ownRowFor(line){
-      const rows = vinLines.length ? vinLines : vinKeep;
-      const want = pmPlain(columnValue(line));
-      if (!want || !rows.length) return null;
-      const holds = rows.filter(function (l) {
-        return pmPlain(pmLineValue(l, searchBy)) === want && (l.plugs || l.options || []).length;
-      });
-      const cur = pmPlain(read('oemno'));
-      return holds.find(function (l) { return cur && pmPlain(l.oem_no) === cur; }) || holds[0] || null;
+      return pmOwnRowFor(vinLines.length ? vinLines : vinKeep, line, searchBy, read('oemno'));
     }
-    function plugOfColumn(line){
-      const part = searchBy === 'plug_ngk_oem' ? line.ngk_oem : searchBy === 'plug_denso_oem' ? line.denso_oem : '';
-      const maker = searchBy === 'plug_ngk_oem' ? 'NGK-' : 'DENSO-';
-      if (!part) return [];
-      const same = line.options.filter(function (o) { return pmPlain(o.part) === pmPlain(part); });
-      return same.filter(function (o) { return o.value.indexOf(maker) === 0; }).concat(same);
-    }
+    function plugOfColumn(line){ return pmPlugOfColumn(line, searchBy); }
     // A row picked lands in the search box, as what was searched: the column
     // chosen, or a plug typed, is that plug; an oem_no brings the OEM's own
     // plug, or the row's first. Its id goes with the save, so every value
@@ -17530,10 +18124,11 @@
     // row, is what the boxes fill from. Cancel picks nothing.
     async function pickFound(line){
       // A value of the OEMS table that plugdetails has no row for: no plugs to
-      // pick from, so it is kept as typed (OEM No and Cross Ref No).
+      // pick from, so it is kept as it is.
       if (line.infam === false) {
         closeSuggest();
-        useTyped(columnValue(line));
+        if (searchBy && searchBy !== 'oem_no') useTyped(columnValue(line));
+        else useOemsNumber(columnValue(line));
         return;
       }
       // By Lookup Type on a vehicle plugdetails has (Switch to manual, or a
@@ -17592,6 +18187,7 @@
     }
     // No plug any more: the box's value, and everything it filled.
     function clearPick(){
+      holdBoxes();
       oemShown = '';
       crossEl.value = '';
       crossEl.dispatchEvent(new Event('change', { bubbles: true }));
@@ -17604,6 +18200,7 @@
     // one, so it goes, with everything it filled. Its list waits for a click
     // in the box or the first letter typed.
     oemBy.addEventListener('change', function () {
+      holdBoxes();
       if (oemBy.value === PM_BY_HAND) { startHand(); return; }
       if (hand) {
         setHand(false);
@@ -17804,6 +18401,7 @@
       famNote = '';
       const token = ++famToken;
       if (!keep) dropHand();
+      heldBoxes = null;
       const cross = keep ? read('crossrefno') : '';
       const oem = keep ? read('oemno') : '';
       hideApply();
@@ -17996,7 +18594,7 @@
       if (token === famToken && root.isConnected && oemAsk) ask();
     }
     crossEl.addEventListener('change', function () {
-      if (read('crossrefno')) oemAsk = false;
+      if (read('crossrefno')) { oemAsk = false; heldBoxes = null; }
       plugRepicked();
       if (!read('crossrefno')) clearAuto();
       applyCross();
@@ -18201,14 +18799,19 @@
     }
 
     // ---- a stored record onto the form ----
+    // Edit's Wholesale Price; an empty one shows n/a, as in Edit all.
+    function writeWholesale(r){
+      if (isEdit) write('wholesaleprice', pmNotesEmpty(r.wholesaleprice) ? PM_NA : String(r.wholesaleprice));
+    }
     async function loadRecord(r, asSaved){
       recordKey = vehicleKey(r.vin, r.vfamref);
-      PM_STAGES[0].columns.concat(PM_STAGE3_TYPED, PM_AUTOPLUS).forEach(function (k) {
+      STAGES[0].columns.concat(PM_STAGE3_TYPED, PM_AUTOPLUS).forEach(function (k) {
         write(k, r[k] == null ? '' : String(r[k]));
       });
       PM_AUTOPLUS.forEach(function (k) { markAuto(k, String(r[k] || '') !== ''); });
       savedCross = r.crossrefno == null ? '' : String(r.crossrefno).trim();
       write('plugfamref', r.plugfamref ? String(r.plugfamref) : PM_PLUGFAMREF);
+      writeWholesale(r);
       yearOnFile = isEdit ? pmOwnYear(r) : String(r.vinyear || '').trim();
       putYear(yearOnFile, true, isEdit && r.vinyear_from ? r.vinyear : '');
       Object.keys(typed).forEach(function (k) { delete typed[k]; });
@@ -18235,7 +18838,7 @@
         // it yet (Notes all n/a) included — so each starts out saved, and any
         // change to it is what saves. Create still asks for each stage it has
         // nothing for.
-        PM_STAGES.forEach(function (s) {
+        STAGES.forEach(function (s) {
           delete stageError[s.n];
           const has = isEdit || s.n === 1 || stageHasContent(s.n);
           if (has) { saved[s.n] = snapshot(s.n); savedAt[s.n] = ''; } else delete saved[s.n];
@@ -18298,7 +18901,7 @@
       const btn = $('#pmc-save-' + n);
       if (btn) btn.classList.add('loading');
       refreshAll();
-      const typedNow = PM_STAGES[n - 1].columns.filter(function (k) { return typed[k]; });
+      const typedNow = STAGES[n - 1].columns.filter(function (k) { return typed[k]; });
       // Edit, Stage 1 changed: the vehicle's other records are listed first,
       // to tick the ones that take the changes too (user, 2026-11-24).
       let sync = null;
@@ -18329,7 +18932,7 @@
       const sent = snapshot(n);
       const stageLine = n === PM_PLUG_STAGE ? pickedLine() : null;
       const fields = stageLine ? Object.assign(stageValues(n), { famline_id: stageLine.id }) : stageValues(n);
-      const payload = { stage: n, id: recordId || 0, fields: fields };
+      const payload = { stage: STAGES[n - 1].send || n, id: recordId || 0, fields: fields };
       if (n === PM_PLUG_STAGE && handPlug) fields.by_hand = 1;
       if (isEdit) {
         payload.edit = true;
@@ -18365,7 +18968,7 @@
       // What the server stored (codes cleaned, Stage 2 from plugdetails, empty
       // notes as n/a) — unless the stage was changed again meanwhile.
       if (out.record && snapshot(n) === sent) {
-        PM_STAGES[n - 1].columns.forEach(function (k) {
+        STAGES[n - 1].columns.forEach(function (k) {
           if (out.record[k] != null) write(k, out.record[k]);
         });
         if (n === 1 && out.record.plugfamref) write('plugfamref', out.record.plugfamref);
@@ -18384,7 +18987,7 @@
         carryVehicle(isEdit);
         if (out.synced) pmSyncToast(out.synced);
         suppLeave();
-        if (!isEdit) setNote(2, 'Working on <strong>plug master #' + esc(String(recordId)) + '</strong> — VIN carried over from Stage 1. ' + (famNote || esc(PM_STAGES[1].note)));
+        if (!isEdit) setNote(2, 'Working on <strong>plug master #' + esc(String(recordId)) + '</strong> — VIN carried over from Stage 1. ' + (famNote || esc(STAGES[1].note)));
       }
       // Stage 2 saved: its apref boxes are what the server stored with the
       // Cross Ref No, shown as saved, not as a change still waiting.
@@ -18406,7 +19009,7 @@
       }
       if (!silent) {
         // Create: on round the stages from this one to the next not yet saved.
-        const total = PM_STAGES.length;
+        const total = STAGES.length;
         let next = 0;
         if (isCreate) {
           confirmed[n] = true;
@@ -18420,7 +19023,7 @@
           finished ? 'Both stages of plug master #' + recordId + ' are saved — the form is cleared for the next record.'
             : isCreate ? (out.created ? 'Stage 1 is saved' : 'Saved to plug master #' + recordId) + ' — carry on with Stage ' + next
               + (next === 1 ? ' to complete it.' : '.')
-            : n === total && PM_STAGES.every(function (s) { return isDone(s.n); }) ? 'Both stages of #' + recordId + ' are saved.'
+            : n === total && STAGES.every(function (s) { return isDone(s.n); }) ? 'Both stages of #' + recordId + ' are saved.'
             : 'Saved to plug master #' + recordId + '.');
         if (finished && hooks && hooks.cancel) { hooks.cancel(); return true; }
         if (isCreate) openTo(next, true);
@@ -18471,7 +19074,7 @@
       // Stages 2-3's VIN / VFAM stay while they name the record this form is
       // on; typed ones for a lookup are cleared with the rest.
       if (n > 1 && !recordId) { write('vin' + n, ''); write('vfam' + n, ''); delete askedFor[n]; }
-      setNote(n, esc(PM_STAGES[n - 1].note));
+      setNote(n, esc(STAGES[n - 1].note));
       delete stageError[n];
       changed(n);
       if (quiet) return;
@@ -18488,7 +19091,7 @@
     // of its boxes, or for Update record. Changes still waiting when the form
     // is closed ask first (Close), or are reported (a new search, another tab).
     function unsavedSections(){
-      return PM_STAGES.filter(function (s) { return saved[s.n] && !isDone(s.n); }).length;
+      return STAGES.filter(function (s) { return saved[s.n] && !isDone(s.n); }).length;
     }
     async function okToDiscard(){
       const n = unsavedSections();
@@ -18506,7 +19109,7 @@
     async function saveSectionNow(n){
       // A save on its way finishes first; this change follows it.
       for (let i = 0; i < 100 && busy[n]; i++) await new Promise(function (r) { setTimeout(r, 50); });
-      const title = PM_STAGES[n - 1].title;
+      const title = STAGES[n - 1].title;
       if (!root.isConnected) return;
       if (isDone(n)) {
         if (await suppAsk(true)) return;
@@ -18544,7 +19147,7 @@
           if (!root.isConnected) return true;
           if (now && now.match && now.record) {
             // Stage 1 as the record holds it now; Stage 2 keeps what is typed.
-            PM_STAGES[0].columns.forEach(function (k) { if (now.record[k] != null) write(k, now.record[k]); delete typed[k]; });
+            STAGES[0].columns.forEach(function (k) { if (now.record[k] != null) write(k, now.record[k]); delete typed[k]; });
             yearOnFile = pmOwnYear(now.record);
             putYear(yearOnFile, true, now.record.vinyear_from ? now.record.vinyear : '');
             vinLooked = pmCode(now.record.vin);
@@ -18569,7 +19172,7 @@
     }
     if (isEdit) {
       const stale = function () {
-        if (!suppAsking && !PM_STAGES.some(function (s) { return busy[s.n]; })) suppStale = true;
+        if (!suppAsking && !STAGES.some(function (s) { return busy[s.n]; })) suppStale = true;
       };
       const shown = function () { if (!document.hidden) stale(); };
       window.addEventListener('atl:data-changed', stale);
@@ -18619,7 +19222,7 @@
     // ---- bottom buttons ----
     const newBtn = $('#pmc-new');
     if (newBtn) newBtn.addEventListener('click', async function () {
-      const unsaved = PM_STAGES.some(function (s) { return saved[s.n] ? !isDone(s.n) : s.n === 1 && read('vin'); });
+      const unsaved = STAGES.some(function (s) { return saved[s.n] ? !isDone(s.n) : s.n === 1 && read('vin'); });
       if (unsaved) {
         const ok = await confirmModal({
           title: 'Start a new record?',
@@ -18641,7 +19244,7 @@
       updateBtn.classList.add('loading');
       const startedAt = Date.now();
       // A save in flight (Enter) finishes first, so its stage is not sent twice.
-      for (let i = 0; i < 100 && PM_STAGES.some(function (s) { return busy[s.n]; }); i++) {
+      for (let i = 0; i < 100 && STAGES.some(function (s) { return busy[s.n]; }); i++) {
         await new Promise(function (r) { setTimeout(r, 50); });
       }
       if (!root.isConnected) return;
@@ -18649,7 +19252,7 @@
       // Cross Ref No picked) has nothing to send.
       const typedIn = function (n) { return stageHasContent(n); };
       const blank = function (n) { return !saved[n] && !typedIn(n); };
-      const todo = PM_STAGES.filter(function (s) { return (!isDone(s.n) || stageError[s.n]) && !blank(s.n); }).map(function (s) { return s.n; });
+      const todo = STAGES.filter(function (s) { return (!isDone(s.n) || stageError[s.n]) && !blank(s.n); }).map(function (s) { return s.n; });
       const problems = [];
       let ok = 0;
       // Nothing waiting: what Supplementary holds otherwise by now is asked about.
@@ -18686,7 +19289,7 @@
       updateBtn.disabled = false;
       updateBtn.classList.remove('loading');
       if (problems.length) {
-        Toast.warning(PM_STAGES[problems[0].n - 1].title + ' not saved', problems[0].text);
+        Toast.warning(STAGES[problems[0].n - 1].title + ' not saved', problems[0].text);
         openTo(problems[0].n, true);
       } else {
         Toast.success('Plug Master Updated', ok
@@ -18714,6 +19317,7 @@
       dupBtn.classList.add('loading');
       const dupLine = pickedLine();
       if (dupLine) fields.famline_id = dupLine.id;
+      if (handPlug) fields.by_hand = 1;
       const out = await pmPost('/api/plugmaster/save', { fields: fields, sourceId: rec.id });
       dupBtn.disabled = false;
       dupBtn.classList.remove('loading');

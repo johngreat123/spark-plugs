@@ -5562,6 +5562,8 @@ input.field-auto:not(:placeholder-shown) ~ .auto-hint { display: none; }
 .pm-suggest{ position:absolute; top:calc(100% + 4px); left:0; right:0; z-index:30; max-height:252px; overflow:auto; font-size:13px; color:var(--text-0);
   border:1px solid var(--field-border); border-radius:10px; background:var(--bg-1); box-shadow:0 18px 38px -18px rgba(40,26,14,0.55); }
 .pm-suggest[hidden]{ display:none; }
+/* Edit all's plug search: on the page, over the table (pmPlugSuggest). */
+.pm-suggest.pm-suggest-grid{ position:fixed; right:auto; z-index:1200; }
 .pm-sg-table{ width:100%; border-collapse:separate; border-spacing:0; }
 .pm-sg-table td{ padding:8px 12px; text-align:left; overflow-wrap:anywhere; border-top:1px solid rgba(120,100,80,0.14); }
 .pm-sg-table tbody tr:first-child td{ border-top:0; }
@@ -5743,7 +5745,7 @@ input.msrp-bad{ border-color:var(--danger) !important; box-shadow:0 0 0 2px rgba
   color:var(--copper-bright, #c9793d); font:inherit; font-weight:650; text-decoration:underline;
 }
 /* Wide enough for the record pop-ups' columns (Ref, FamRef, VIN ... Stock); more scroll sideways. */
-.pm-pick-card{ max-width:min(1240px, calc(100vw - 32px)); }
+.pm-pick-card{ max-width:min(1400px, calc(calc(100 * var(--vw)) - 32px)); }
 /* The pick button stays in sight while the columns scroll sideways. */
 .pm-pick-card .rp-table td.rp-pick{ position:sticky; right:0; background:#FFFFFF; box-shadow:-8px 0 8px -8px rgba(15,23,42,0.22); }
 .pm-pick-card .rp-table thead th:last-child{ right:0; z-index:2; }
@@ -5776,6 +5778,18 @@ input.msrp-bad{ border-color:var(--danger) !important; box-shadow:0 0 0 2px rgba
 }
 .pm-pick-option input{ margin-top:3px; flex:none; }
 .pm-pick-card .rp-table td, .pm-pick-card .rp-table th{ white-space:nowrap; }
+/* Every column in sight on a laptop, none cut off behind the button (2026-12-10). */
+.pm-pick-card .rp-table thead th{ padding:9px 6px; letter-spacing:.04em; }
+.pm-pick-card .rp-table td{ padding:7px 6px; font-size:12px; }
+.pm-pick-card .rp-table td.rp-pick{ padding-left:8px; }
+/* Narrow screens drop other pickers' second column; here it is FamRef, the one that tells the records apart. */
+.pm-pick-card .rp-table thead th:nth-child(2), .pm-pick-card .rp-table tbody td:nth-child(2){ display:table-cell !important; }
+/* A cell of Edit all hidden for its other control (Cross Ref No: picked or typed). */
+.ea-input[hidden]{ display:none; }
+/* Edit all: a row's plug lookup - Lookup Type and the search box (2026-12-10). */
+.ea-plug{ display:flex; gap:6px; align-items:center; }
+.ea-input.ea-plug-by{ width:166px; min-width:166px; }
+.ea-input.ea-plug-q{ width:196px; min-width:196px; }
 /* Plug Master Edit: the vehicle's mapped records, ticked to be updated (2026-11-24). */
 .modal-card.pm-sync-card{ display:flex; flex-direction:column; width:min(560px, 100%); max-width:560px; max-height:calc(92 * var(--vh)); }
 .pm-sync-card .modal-body{ overflow:auto; min-height:0; }
