@@ -150,15 +150,17 @@ final class PlugMasterController
     /**
      * Edit, before Stage 1 is saved: what changed on the record, and the
      * vehicle's other records - Plug Master's and 3V_supplementary's - the
-     * user may tick to take it (PlugMaster::syncPreview()). Reads only.
+     * user may tick to take it (PlugMaster::syncPreview()). Reads only; a POST
+     * so that InputPolicy checks each field by its own name.
      */
     public function syncPreview(): void
     {
         // Duplicate's grid may change records on file too (update()).
         AppGuard::requireAnyTab(['plugmaster:edit', 'plugmaster:duplicate']);
-        $fields = json_decode((string) ($_GET['fields'] ?? ''), true);
+        $input = $this->input();
+        $fields = $input['fields'] ?? null;
         try {
-            $res = $this->plugs->syncPreview((int) ($_GET['id'] ?? 0), is_array($fields) ? $fields : [], $this->typedNames($_GET['typed'] ?? ''));
+            $res = $this->plugs->syncPreview((int) ($input['id'] ?? 0), is_array($fields) ? $fields : [], $this->typedNames($input['typed'] ?? []));
         } catch (\Throwable $e) {
             Debug::record(__METHOD__, $e);
             $res = ['error' => 'The related records could not be read.'];

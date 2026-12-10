@@ -2709,7 +2709,9 @@ final class PlugMaster
         if ($stage === 1 && self::code($mine['vin']) === '') {
             return $fail('Enter the VIN before saving Stage 1.');
         }
-        if ($stage === 2 && trim($mine['crossrefno']) === '') {
+        // Edit, a record that never had a plug: its other boxes are saved without one.
+        $noPlugYet = $edit !== null && $current !== null && trim((string) ($current['crossrefno'] ?? '')) === '';
+        if ($stage === 2 && trim($mine['crossrefno']) === '' && !$noPlugYet) {
             return $fail(!empty($mine['by_hand'])
                 ? 'Type the number in the Manual box before saving Stage 2.'
                 : 'Pick a plug in the Original OEM Number box before saving Stage 2.');

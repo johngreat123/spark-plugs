@@ -66,7 +66,8 @@
       // tab — empties the search cache (see cachedJson()), so nothing it
       // holds is older than the last change.
       if (res.ok && init && init.method && init.method.toUpperCase() !== 'GET'
-          && /\/api\/(vin|supplementary|prefixes|plugmaster|mayt|trim|incomplete|sheet)\//.test(urlOf(input).split('?')[0])) {
+          && /\/api\/(vin|supplementary|prefixes|plugmaster|mayt|trim|incomplete|sheet)\//.test(urlOf(input).split('?')[0])
+          && !/\/plugmaster\/sync-preview$/.test(urlOf(input).split('?')[0])) { // a POST that only reads
         window.dispatchEvent(new CustomEvent('atl:data-changed', { detail: { url: urlOf(input).split('?')[0] } }));
       }
       if (leaving || (res.status !== 401 && res.status !== 403)) return res;
@@ -101,6 +102,7 @@
       const url = urlOf(input);
       if (url.indexOf('/api/') === -1 || url.indexOf('/api/events/') !== -1 || url.indexOf('/api/sse') !== -1) return;
       const method = ((init && init.method) || 'GET').toUpperCase();
+      if (res.status === 204) return; // "No Content": empty on purpose (the security beacon)
       const where = '[ATL] ' + method + ' ' + url + ' → ' + res.status;
       res.clone().text().then(function (text) {
         // A good answer with no error list in it needs no parsing again.
@@ -15718,6 +15720,12 @@
     pmSyncToast(out.synced);
     return out.synced.plugmaster || [];
   }
+  // What a changed Stage 1 would change on the vehicle's other records. Only
+  // reads, but is a POST: each field is then checked by its own input rule.
+  // As JSON text in the address, its { } were refused every time.
+  function pmSyncPreview(id, fields, typed){
+    return pmPost('/api/plugmaster/sync-preview', { id: id, typed: typed || [], fields: fields });
+  }
   // Plug Master's grids (Edit all, Duplicate): the same question before their
   // rows are saved. jobs: [{ id, fields }]. Resolves null / { error } as
   // above, or { sync: [...] }, one per job.
@@ -15726,7 +15734,7 @@
     for (const j of jobs) {
       const f = {};
       PM_STAGES[0].columns.forEach(function (k) { f[k] = j.fields[k] == null ? '' : j.fields[k]; });
-      const d = await pmGet('/api/plugmaster/sync-preview?id=' + encodeURIComponent(j.id) + '&typed=' + encodeURIComponent((j.typed || []).join(',')) + '&fields=' + encodeURIComponent(JSON.stringify(f)));
+      const d = await pmSyncPreview(j.id, f, j.typed);
       if (!d || !d.success) return { error: 'Record #' + j.id + ': ' + ((d && d.message) || 'the related records could not be checked — nothing was saved.') };
       d.label = 'Plug master #' + j.id;
       edits.push(d);
@@ -19039,6 +19047,10 @@
     // Stage 2 is the plug from plugdetails: its Cross Ref No is the one thing picked.
     function plugStageProblem(){
       if (read('crossrefno')) return '';
+      // Edit, a record that never had a plug: what was changed is saved without
+      // one. Only text left unpicked in the plug's box is still asked about.
+      const box = $('#pmc-oem-q');
+      if (isEdit && !savedCross && !(box && box.value.trim())) return '';
       if (hand) return 'Type the number in the box beside Manual before saving Stage 2.';
       const vin = read('vin' + PM_PLUG_STAGE) || read('vin');
       if (famVin && famVin.split('|')[0] === pmCode(vin) && !fam) {
@@ -19078,8 +19090,7 @@
       // to tick the ones that take the changes too (user, 2026-11-24).
       let sync = null;
       if (isEdit && n === 1 && saved[1] && !isDone(1)) {
-        const d = await pmGet('/api/plugmaster/sync-preview?id=' + encodeURIComponent(recordId)
-          + '&typed=' + encodeURIComponent(typedNow.join(',')) + '&fields=' + encodeURIComponent(JSON.stringify(stageValues(1))));
+        const d = await pmSyncPreview(recordId, stageValues(1), typedNow);
         if (!root.isConnected) return false;
         if (!d || !d.success) {
           busy[n] = false;
