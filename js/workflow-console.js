@@ -15048,6 +15048,36 @@
     };
   }
 
+  // Whose price the Price box holds (user, 2026-12-10: "BLR5FHP 62.5, if I
+  // clear it should clear too, but if not found the existing price must not").
+  // of: the AF Part No the price history listed last. Cleared, it takes its
+  // price with it. Another number typed over it and not found makes the price
+  // the record's own again, and that one stays; deleting or adding letters
+  // (BLR5FH on the way to nothing) does not.
+  function pmAfPriced(af, brand){
+    let of = '';
+    let turn = 0;
+    let learning = Promise.resolve();
+    return {
+      // The box is entered: is the number it already holds a listed one?
+      learn: function () {
+        const no = pmCode(af());
+        if (!no || no === of) return;
+        const mine = ++turn;
+        of = '';
+        learning = (async function () {
+          const d = no.length < 3 ? null : await pmGet('/api/plugmaster/price?afpartno=' + encodeURIComponent(no) + '&probrand=' + encodeURIComponent(brand()));
+          if (mine === turn && d && d.found && String(d.price || '') !== '') of = no;
+        })();
+      },
+      ready: function () { return learning; },
+      listed: function (no) { turn++; of = no; },
+      missing: function (no) { if (of.indexOf(no) !== 0 && no.indexOf(of) !== 0) of = ''; },
+      drop: function () { turn++; of = ''; },
+      owns: function () { return of !== ''; }
+    };
+  }
+
   // One grid row's Stage 2: its VIN's plugdetails row fills the Auto columns, and
   // its Cross Ref No is picked from that row's plugs — OEM Flag follows the
   // pick (pmFamlinePick). Each row looks up its own VIN, so the
@@ -15240,6 +15270,22 @@
       priceTimer = setTimeout(priceNow, 450);
     }
     function priceDrop(){ clearTimeout(priceTimer); priceWaiting = false; priceToken++; }
+    const priced = pmAfPriced(function () { return box('afpartno').value; }, function () { return box('probrand').value.trim(); });
+    // AF Part No cleared: the price it brought goes too, any other stays.
+    function afCleared(){
+      priceDrop();
+      const token = priceToken;
+      pricePending = (async function () {
+        await priced.ready();
+        if (token !== priceToken || !rowEl.isConnected) return;
+        const price = box('price').value.trim();
+        const goes = priced.owns() && !typed.price;
+        priced.drop();
+        if (!price) return;
+        if (goes) setAuto('price', '');
+        say(goes ? 'AF Part No and its price ' + price + ' cleared' : 'AF Part No cleared — price ' + price + ' kept');
+      })();
+    }
     // The price in the price history replaces the one in the row; an AF Part
     // No it does not list leaves the row's price alone (user, 2026-12-10).
     function priceNow(){
@@ -15253,7 +15299,10 @@
         if (token !== priceToken || !rowEl.isConnected) return;
         if (!d || typeof d.found !== 'boolean') { say('The price of ' + af + ' could not be looked up.', true); return; }
         const price = String(d.price || '');
+        await priced.ready();
+        if (token !== priceToken) return;
         if (d.found && price !== '') {
+          priced.listed(af);
           setAuto('price', price);
           delete typed.price;
           // Found with its price: in stock. Not found, Stock stays (user, 2026-12-10).
@@ -15261,6 +15310,7 @@
           if (!box('probrand').value.trim() && !typed.probrand) setAuto('probrand', d.probrand);
           say('Price of ' + af + ': ' + price);
         } else {
+          priced.missing(af);
           const kept = box('price').value.trim();
           say(af + ' is not in the price history' + (kept ? ' — price ' + kept + ' kept' : ''), true);
         }
@@ -15272,9 +15322,13 @@
         const k = e.target.getAttribute('data-col') || '';
         if (PM_MANUAL.indexOf(k) !== -1) typed[k] = true;
         if (k === 'vfam' && !typed.vfamlen) setAuto('vfamlen', pmCode(e.target.value).length || '');
-        if (k === 'afpartno' || (k === 'probrand' && box('afpartno').value.trim())) priceSoon();
+        if (k === 'afpartno' && !pmCode(e.target.value)) afCleared();
+        else if (k === 'afpartno' || (k === 'probrand' && box('afpartno').value.trim())) priceSoon();
         if (k === 'afpartno') afStock = true;
         if (k === 'price') priceDrop();
+      });
+      rowEl.addEventListener('focusin', function (e) {
+        if (e.target.getAttribute('data-col') === 'afpartno' && !typed.afpartno) priced.learn();
       });
       rowEl.addEventListener('change', function (e) {
         if (e.target.classList.contains('pm-yesno-radio')) { afStock = false; typed.stock = true; }
@@ -15299,7 +15353,7 @@
       return apPending;
     }
     if (crossEl) crossEl.addEventListener('change', function () {
-      if (typeable) { typed = {}; afStock = false; priceDrop(); }
+      if (typeable) { typed = {}; afStock = false; priceDrop(); priced.drop(); }
       repick = true; applyCross(); applyAutoplus().then(notify); notify(); });
 
     // The plugs to pick from; nothing on the row changes until one is.
@@ -16642,11 +16696,13 @@
     let hand = false;
     let handPlug = false;
     let stayed = false;    // the last save was left for "Keep editing"
+    const priced = pmAfPriced(function () { return read('afpartno'); }, function () { return read('probrand'); });
     function plugRepicked(){
       handPlug = false;
       repickFam = true;
       repickAp = true;
       afStock = false;
+      priced.drop();
       PM_AUTO.concat(PM_AUTOPLUS).forEach(function (k) { delete typed[k]; });
     }
     const saved = {};      // stage -> its values as last saved (JSON), once saved
@@ -17010,7 +17066,8 @@
       if (hand) handTyped(e.target);
       if (e.target.id === 'pmc-f-crosshand') crossTyped(e.target.value);
       // AF Part No typed (Create or Edit): its price, fetched.
-      if (!isDup && (e.target.id === 'pmc-f-afpartno' || (e.target.id === 'pmc-f-probrand' && read('afpartno')))) afPriceSoon();
+      if (!isDup && e.target.id === 'pmc-f-afpartno' && !pmCode(e.target.value)) afCleared();
+      else if (!isDup && (e.target.id === 'pmc-f-afpartno' || (e.target.id === 'pmc-f-probrand' && read('afpartno')))) afPriceSoon();
       if (e.target.id === 'pmc-f-afpartno') afStock = true;
       if (e.target.id === 'pmc-f-price') { clearTimeout(afPriceTimer); afPriceToken++; }
       changed(stageOf(e.target));
@@ -17029,6 +17086,24 @@
     // Yes. Not found, it stays as it is; a Stock chosen after it stays too
     // (user, 2026-12-10).
     let afStock = false;
+    root.addEventListener('focusin', function (e) {
+      if (!isDup && e.target.id === 'pmc-f-afpartno' && !typed.afpartno) priced.learn();
+    });
+    // AF Part No cleared: the price it brought goes too, any other stays.
+    async function afCleared(){
+      clearTimeout(afPriceTimer);
+      const token = ++afPriceToken;
+      await priced.ready();
+      if (token !== afPriceToken || !root.isConnected) return;
+      const price = read('price');
+      const goes = priced.owns() && !typed.price;
+      priced.drop();
+      if (price && goes) { write('price', ''); markAuto('price', false); }
+      setApNote(!price ? '' : goes
+        ? 'AF Part No and its price <strong>' + esc(price) + '</strong> cleared.' + (isEdit ? ' Update record to save it.' : '')
+        : 'AF Part No cleared: the price <strong>' + esc(price) + '</strong> is kept.');
+      changed(PM_AUTOPLUS_STAGE);
+    }
     function afPriceSoon(){
       clearTimeout(afPriceTimer);
       afPriceTimer = setTimeout(afPrice, 450);
@@ -17044,8 +17119,12 @@
         setApNote('The price of ' + esc(af) + ' could not be looked up. Type the AF Part No again.', true);
         return;
       }
+      await priced.ready();
+      if (token !== afPriceToken) return;
       const price = String(d.price || '');
       const kept = read('price');
+      if (d.found && price !== '') priced.listed(af);
+      else priced.missing(af);
       if (d.found && price !== '') {
         write('price', price);
         markAuto('price', true);
