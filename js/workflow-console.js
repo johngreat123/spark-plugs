@@ -1475,6 +1475,7 @@
   function navigateWithSpinner(rowEl, action) {
     if (rowEl.classList.contains('is-loading')) return;
     const myToken = ++navToken;
+    leavingFor = myToken;   // no pop-up of this screen from here on (onScreen())
     const list = rowEl.closest('.menu-row-list');
     if (list) list.classList.add('is-navigating');
     rowEl.classList.add('is-loading');
@@ -1482,6 +1483,7 @@
     if (arrow) arrow.innerHTML = '<span class="menu-row-spinner" aria-hidden="true"></span>';
     setTimeout(function(){
       if (myToken !== navToken) return; // superseded — e.g. Back was clicked mid-spin
+      leavingFor = 0;
       action();
     }, NAV_SPIN_MS);
   }
@@ -1600,6 +1602,66 @@
     if (id === 'apref') return aprefTopTab;
     return null;
   }
+  // ---- A pop-up shows only on the screen it belongs to (user, 2026-12-10:
+  // "the trim pop up is not to show in plugmaster") ----
+  // A search waits for the server; when the user had gone to another module or
+  // tab by then, its pop-up (Trim's "Years changed in Supplementary", "Trim not
+  // created", a record list...) opened over that one. Now it is taken as
+  // dismissed: nothing is asked, nothing is saved.
+  let leavingFor = 0;   // the navToken of a tab just clicked, its spinner still turning
+  function onModule(id){
+    return state.screen === 'panel' && state.l3 === id && !(leavingFor && leavingFor === navToken);
+  }
+  // What a section (or a form, el) opens its pop-ups with, in place of the
+  // functions of the same name:  const { confirmModal } = screenPops();
+  function screenPops(el){
+    const id = state.l3;
+    const tab = moduleActiveTab(id);
+    const here = function () { return onModule(id) && moduleActiveTab(id) === tab && (!el || el.isConnected); };
+    const only = function (open, dismissed) {
+      return function () {
+        if (here()) return open.apply(null, arguments);
+        return Promise.resolve(typeof dismissed === 'function' ? dismissed.apply(null, arguments) : dismissed);
+      };
+    };
+    return {
+      confirmModal: only(confirmModal, false),
+      trimAskCreate: only(trimAskCreate, false),
+      trimAskYearCopy: only(trimAskYearCopy, false),
+      sheetAskSave: only(sheetAskSave, false),
+      trimMissingYearsFlow: only(trimMissingYearsFlow, null),
+      trimCreateYearsModal: only(trimCreateYearsModal, null),
+      trimPickRecord: only(trimPickRecord, null),
+      trimMappingModal: only(trimMappingModal, null),
+      trimOnFileModal: only(trimOnFileModal, null),
+      recordPickerModal: only(recordPickerModal, null),
+      vfamPickModal: only(vfamPickModal, null),
+      numberPromptModal: only(numberPromptModal, null),
+      vehicleYearModal: only(vehicleYearModal, null),
+      prefixPickerModal: only(prefixPickerModal, null),
+      pmPickModal: only(pmPickModal, null),
+      pmPlugPopup: only(pmPlugPopup, null),
+      pmVinChoiceModal: only(pmVinChoiceModal, null),
+      pmSyncModal: only(pmSyncModal, function (edits, opts) {
+        return opts && opts.take ? edits.map(function () { return { plugmaster: [], supplementary: [] }; }) : null;
+      }),
+      sheetFillPick: only(sheetFillPick, null),
+      sheetRowPick: only(sheetRowPick, null),
+      incSaveAsk: only(incSaveAsk, null),
+      // What a search found nothing for is its own screen's business too.
+      // Everything else (saved, not saved) is said wherever the user is.
+      Toast: Object.assign({}, Toast, {
+        warning: function (title) {
+          if (here() || SEARCH_TOASTS.indexOf(title) === -1) return Toast.warning.apply(Toast, arguments);
+        },
+        info: function (title) {
+          if (here() || SEARCH_TOASTS.indexOf(title) === -1) return Toast.info.apply(Toast, arguments);
+        }
+      })
+    };
+  }
+  const SEARCH_TOASTS = ['No Match', 'Not Found', 'No VFAM Found', 'No Trim Records', 'No Trims On File', 'Trims Not Named Yet', 'Years Not Read'];
+
   // fromStrip: switched to on the tab strip over the content, where coming
   // back to Create keeps the stepper's progress; from the menu it starts fresh.
   function openModuleTab(id, tab, fromStrip){
@@ -4458,6 +4520,8 @@
         if (h.rec() !== rec || h.blocked() || h.waiting()) { if (!always) askAgain(); return ''; }
         if (skip) { leave(row); return ''; }
         if (!always && !isNew(row)) return '';
+        // Searched for, and another screen opened before the answer.
+        if (!h.el.isConnected || (always && !onModule('trim'))) return '';
         if (!always && (!h.el.offsetParent || document.querySelector('.modal-overlay.open'))) { askAgain(); return ''; }
         leave(row);
         const asks = trimSuppAsks(row);
@@ -4509,6 +4573,7 @@
       for (let y = lo; y <= hi; y++) all.push(y);
       const have = onFile.years.map(Number).filter(Boolean);
       const row = await trimSuppRow(rec);
+      if (!onModule('trim')) return null;
       const ok = await suppYearsModal({
         vin: vin || rec.vin, vfam: rec.vfam, vfamref: String(rec.vfamref == null ? '' : rec.vfamref).trim(), lines: onFile.rows,
         have: have, supp_years: all, years: missing, outside: have.filter(function (y) { return y < lo || y > hi; })
@@ -4537,6 +4602,7 @@
     if (rec.id) {
       const st = await trimGetJson('/api/trim/range-state?id=' + encodeURIComponent(String(rec.id)));
       if (st && st.success) (st.years || []).forEach(function (y) { status[y.year] = y; });
+      if (!onModule('trim')) return null;
     }
     const years = [];
     if (lo && hi && hi >= lo && hi - lo <= 60) { for (let y = lo; y <= hi; y++) years.push(String(y)); }
@@ -5561,6 +5627,7 @@
   // No count, no name copying, no copying from the other ref here: trims are
   // only ever entered on Add Trim.
   function initTrimAddSection(pfx) {
+    const { confirmModal, trimOnFileModal, recordPickerModal, vfamPickModal, vehicleYearModal, Toast } = screenPops();
     const byId = function (s) { return document.getElementById(pfx + '-' + s); };
     const lookupVinInput = byId('lookup-vin');
     const lookupVfamInput = byId('lookup-vfam');
@@ -6264,6 +6331,8 @@
   // back into its Incomplete row on the server. An Incomplete row's bin takes
   // its year away (user, 2026-11-18: the bin shows on every row).
   function initTrimReplicateSection(pfx) {
+    const { confirmModal, trimAskCreate, trimMissingYearsFlow, trimPickRecord, trimMappingModal, trimOnFileModal,
+      numberPromptModal, Toast } = screenPops();
     const byId = function (s) { return document.getElementById(pfx + '-' + s); };
     const lookupVinInput = byId('lookup-vin');
     const lookupVfamInput = byId('lookup-vfam');
@@ -7720,6 +7789,7 @@
   // The grid shows every column vehicleprices holds, blanks included, so a row
   // is seen whole rather than through the five columns that used to fit.
   function initTrimEditSection(pfx) {
+    const { confirmModal, trimAskCreate, trimAskYearCopy, trimMissingYearsFlow, trimPickRecord, Toast } = screenPops();
     const lookupVinInput = document.getElementById(pfx + '-lookup-vin');
     const lookupVfamInput = document.getElementById(pfx + '-lookup-vfam');
     const findBtn = document.getElementById(pfx + '-find-btn');
@@ -9103,6 +9173,7 @@
   // Only MSRP is a box, and the save sends mode 'msrp', so the server writes
   // the price and nothing else - a name cannot change here.
   function initTrimMsrpSection(pfx) {
+    const { confirmModal, trimAskCreate, trimPickRecord, Toast } = screenPops();
     const byId = function (s) { return document.getElementById(pfx + '-' + s); };
     const lookupVinInput = byId('lookup-vin');
     const lookupVfamInput = byId('lookup-vfam');
@@ -10298,6 +10369,7 @@
   // cache (cachedJson), so going back over a record is instant; any save
   // empties it.
   function initTrimReportSection(pfx) {
+    const { recordPickerModal } = screenPops();
     const lookupVinInput = document.getElementById(pfx + '-lookup-vin');
     const lookupVfamInput = document.getElementById(pfx + '-lookup-vfam');
     const findBtn = document.getElementById(pfx + '-find-btn');
@@ -10451,6 +10523,7 @@
     if (clearBtn) clearBtn.addEventListener('click', function () { reset(false); });
   }
   function initVehicleDetailsSection() {
+    const { confirmModal, recordPickerModal } = screenPops();
     const vinInput = document.getElementById('supp-vin');
     const vinClearBtn = document.getElementById('vin-clear-btn');
     const vlenInput = document.getElementById('supp-vlen');
@@ -10910,6 +10983,7 @@
   // Typing a full VIN autofills every field from an existing 3v_supplementary record
   // if one already exists for that VIN; otherwise the fields stay manual entry.
   function initVehicleDescriptionSection() {
+    const { recordPickerModal } = screenPops();
     const vinInput = document.getElementById('supp-vin-desc');
     const vinClearBtn = document.getElementById('desc-vin-clear-btn');
     const vinIndicator = document.getElementById('desc-vin-match-indicator');
@@ -11520,6 +11594,7 @@
 
   // -------- VEHICLE DETAILS 2 (update-only: seats/weight/body/currency/category) --------
   function initVehicleDetails2Section() {
+    const { recordPickerModal, Toast } = screenPops();
     const vinHiddenInput = document.getElementById('supp-vin-vd2');
     const vinIndicator = document.getElementById('vd2-vin-match-indicator');
 
@@ -11817,6 +11892,7 @@
   // existing 3v_supplementary row, VFAM fills itself in from whatever it finds, and
   // every field below is plain text written straight back to its own column.
   function initVehicleDetails3Section() {
+    const { recordPickerModal, Toast } = screenPops();
     const vinHiddenInput = document.getElementById('supp-vin-vd3');
     const vinIndicator = document.getElementById('vd3-vin-match-indicator');
     const vinContainer = document.getElementById('combo-container-vd3-vin');
@@ -12239,6 +12315,7 @@
   }
 
   function initPrefixesSection(){
+    const { confirmModal, recordPickerModal, vfamPickModal, prefixPickerModal, Toast } = screenPops();
     const mode = prefixTopTab;
     const vinInput = document.getElementById('prefix-search-vin-input');
     const vfamInput = document.getElementById('prefix-search-vfam-input');
@@ -13377,11 +13454,8 @@
   const PM_AUTOPLUS_STAGE = 2;
   // The stages that repeat Stage 1's VIN and VFAM at their top.
   const PM_VEHICLE_STAGES = [2];
-  // Edit's third section (send: PlugMaster::NOTES_STAGE). Data Source,
-  // Personnel and Note are not on the form (user, 2026-12-10): the server
-  // keeps or fills them on every save (PlugMaster::stampFor()).
-  const PM_WHOLESALE_SECTION = { n: 3, send: 4, title: 'Wholesale', note: 'Left empty, Wholesale Price is saved as n/a.',
-    fields: ['wholesaleprice'], columns: ['wholesaleprice'] };
+  // Wholesale Price, Data Source, Personnel and Note are not on the form
+  // (user, 2026-12-10): the server keeps or fills them (PlugMaster::stampFor()).
   const PM_FIELDS = [];
   PM_STAGES.forEach(function (s) { PM_FIELDS.push.apply(PM_FIELDS, s.columns); });
   PM_FIELDS.push.apply(PM_FIELDS, PM_NOTES);
@@ -13588,6 +13662,7 @@
   }
 
   function initPmLookup(){
+    const { pmPlugPopup } = screenPops();
     const bySel = document.getElementById('pm-lk-by');
     const q = document.getElementById('pm-lk-q');
     const list = document.getElementById('pm-lk-list');
@@ -13924,6 +13999,7 @@
   }
 
   function initPlugMasterSection(){
+    const { confirmModal, pmPickModal } = screenPops();
     if (pmTopTab === 'lookup') { initPmLookup(); return; }
     const formEl = document.getElementById('pm-form');
     const resultsEl = document.getElementById('pm-results');
@@ -15090,6 +15166,7 @@
   // look-up found. opts.dirty(), opts.clean(): whether the row has a change
   // waiting, and that it has none after all.
   function pmDupRow(prefix, values, onChange, opts){
+    const { pmPlugPopup } = screenPops();
     const typeable = !!(opts && opts.typeable);
     const say = (opts && opts.say) || function () {};
     const notify = function () { if (typeof onChange === 'function') onChange(); };
@@ -15625,7 +15702,7 @@
   function pmOwnYear(r){ return !r || r.vinyear_from || r.vinyear == null ? '' : String(r.vinyear).trim(); }
   async function pmSuppAsk(ids, found){
     const edits = found || await pmSuppEdits(ids);
-    if (!edits.length) return [];
+    if (!edits.length || !onModule('plugmaster')) return [];
     edits.forEach(function (e) { e.label = 'VIN ' + e.vin + (e.vfamref ? ' · Ref ' + e.vfamref : ''); });
     // A record without a VFAM Ref can be on more than one list: once is enough.
     const sync = await pmSyncModal(pmSyncOnce(edits), { take: true });
@@ -15656,6 +15733,7 @@
     edits.forEach(function (d) { d.plugmaster = (d.plugmaster || []).filter(function (r) { return own.indexOf(String(r.id)) === -1; }); });
     pmSyncOnce(edits);
     if (!edits.some(function (d) { return d.plugmaster.length || (d.supplementary || []).length; })) return { sync: jobs.map(function () { return null; }) };
+    if (!onModule('plugmaster')) return null;
     const sync = await pmSyncModal(edits);
     return sync ? { sync: sync } : null;
   }
@@ -15736,6 +15814,7 @@
   // selected deletes records. group: the full records of one VIN + VFamRef.
   // Returns the function that takes the grid down.
   function pmDupSheet(formEl, group, hooks){
+    const { confirmModal, numberPromptModal } = screenPops(formEl);
     const esc = escHtml;
     const naNotes = function (r) {
       PM_NOTES.forEach(function (k) { if (pmNotesEmpty(r[k])) r[k] = PM_NA; });
@@ -16135,6 +16214,7 @@
   // every row with a change, and the footer badge says what is waiting.
   // Returns the function that takes it down.
   function pmEditAll(formEl, records, hooks){
+    const { confirmModal } = screenPops(formEl);
     let set = [];
     let rows = [];
     let menus = [];
@@ -16669,6 +16749,7 @@
   // The server applies the same rules whatever is sent (models/PlugMaster.php).
   // Returns the function that takes the form down again.
   function pmBuildForm(container, mode, rec, hooks){
+    const { confirmModal, pmPickModal, pmPlugPopup, pmVinChoiceModal, pmSyncModal } = screenPops(container);
     const esc = escHtml;
     const isEdit = mode === 'edit';
     const isDup = mode === 'duplicate';
@@ -16677,8 +16758,7 @@
     // stage is a titled section, all open, with the searched record's data
     // showing in all of them at once. Create keeps the stage-by-stage accordion.
     const flat = isEdit || isDup;
-    // Edit also shows the Wholesale Price the record holds (user, 2026-12-10).
-    const STAGES = isEdit ? PM_STAGES.concat([PM_WHOLESALE_SECTION]) : PM_STAGES;
+    const STAGES = PM_STAGES;
     const init = {};
     PM_FIELDS.forEach(function (k) { init[k] = rec && rec[k] != null ? String(rec[k]) : ''; });
     PM_NOTES.forEach(function (k) { if (pmNotesEmpty(init[k])) init[k] = PM_NA; });
@@ -17515,7 +17595,6 @@
     let vinLines = [];    // the vehicle's own plugdetails rows, listed before anything is typed
     let oemPick = '';     // the OEM number picked in "OEM used", when the rows hold several
     let oemAsk = false;   // Edit: the rows hold several and none is chosen yet (askOem())
-    let opened = Promise.resolve();   // Edit: the Supplementary Changes pop-up on opening, once answered
     let oemShown = '';    // what the search box shows of the plug in force
     let noMatch = '';     // text the search found nothing for
     let wantTyped = false; // Enter pressed before the search had answered
@@ -18589,7 +18668,9 @@
       const before = read('oemflag');
       // Edit: the record's own values stay, typed over or not (user,
       // 2026-11-24); what plugdetails has differently is offered in the note.
-      const stays = isEdit && keep && !!cross;
+      // With no plug and several OEM numbers to choose from, too (2026-12-10).
+      const ownLines = pmUniqueBy(fam.lines.filter(function (l) { return String(l.oem_no || '').trim(); }), function (l) { return l.oem_no; });
+      const stays = isEdit && keep && (!!cross || ownLines.length > 1);
       if (stays) {
         if (line && before !== pmFamlinePick(line, cross).oemflag) fresh.push('OEMNO');
         showOemUsed();
@@ -18615,28 +18696,56 @@
       // the vehicle, so that number fills the one box and is the Cross Ref No
       // - no plug picked. A record that holds a Cross Ref No keeps it; a plug
       // can still be picked from the box instead.
-      const ownLines = pmUniqueBy(fam.lines.filter(function (l) { return String(l.oem_no || '').trim(); }), function (l) { return l.oem_no; });
-      const ownLine = !cross ? ownLines[0] : null;
+      // The record's own OEM No is the one, when it holds one (user,
+      // 2026-12-10: #259 holds CYFS12Y3 and no Cross Ref No, and the box
+      // stayed empty).
+      const heldLine = keep && oem ? ownLines.find(function (l) { return pmPlain(l.oem_no) === pmPlain(oem); }) : null;
+      const ownLine = !cross ? heldLine || ownLines[0] : null;
       // Edit, several OEM numbers: the user says which (user, 2026-11-25:
       // 19UDE2F30HA004766 is in plugdetails with two, and the first was taken).
+      // A record being opened shows its own data, no pop-up over it: the note
+      // offers the choice (user, 2026-12-10: 1FTFW1ET9DFC10312, "when I click
+      // on one to edit it should show its data"). Another VIN typed still asks.
       if (isEdit && ownLine && ownLines.length > 1) {
-        oemAsk = true;
+        oemAsk = !heldLine;
+        if (heldLine) pickHeld(heldLine);
         showOemUsed();
-        askOem(ownLines, fam.step === 'vfam' ? 'VFAM' : 'VIN', token);
+        askOem(ownLines, fam.step === 'vfam' ? 'VFAM' : 'VIN', token, !keep, heldLine ? String(heldLine.oem_no).trim() : '');
       } else if (ownLine) {
         const no = String(ownLine.oem_no).trim();
         const foundBy = fam.step === 'vfam' ? 'VFAM' : 'VIN';
-        pickPlug({ line: ownLine, option: { value: no, part: '', own: false, column: 'oem_no' } });
+        if (isEdit && keep) pickHeld(ownLine);
+        else pickPlug({ line: ownLine, option: { value: no, part: '', own: false, column: 'oem_no' } });
         famNote = '<strong>Original OEM Number ' + esc(no) + '</strong> is in plugdetails for this '
           + foundBy + ', so it is the Cross Ref No. To use a plug instead, click the box and pick one.';
         setNote(PM_PLUG_STAGE, famNote);
       }
       changed(PM_PLUG_STAGE);
     }
+    // A stored record with no Cross Ref No, opened in Edit: the row's OEM number
+    // goes in as the Cross Ref No. What the record holds in the plug boxes stays,
+    // and is saved as it shows; only its empty boxes fill in.
+    function pickHeld(line){
+      const held = {};
+      PLUG_BOXES.forEach(function (k) {
+        const v = read(k);
+        if (v !== '' && !(k === 'stock' && v === 'No')) held[k] = v;   // No is also what an empty Stock shows
+      });
+      pickPlug({ line: line, option: { value: String(line.oem_no).trim(), part: '', own: false, column: 'oem_no' } });
+      Object.keys(held).forEach(function (k) {
+        if (PM_AUTO.indexOf(k) !== -1 && read(k) === held[k]) return;
+        write(k, held[k]);
+        typed[k] = true;
+        markAuto(k, false);
+      });
+      showOemUsed();
+    }
     // Edit: which of the vehicle's OEM numbers. Cancel takes none: the note
     // says how many there are, and opens the choice again - another can be
     // chosen the same way until the plug is saved.
-    async function askOem(lines, foundBy, token){
+    // now: ask at once, else only when the note's link is clicked. stored: the
+    // record's own OEM No, one of these, already in the box.
+    function askOem(lines, foundBy, token, now, stored){
       const name = foundBy === 'VFAM' ? read('vfam') : read('vin');
       const note = function (no) {
         famNote = no ? '<strong>Original OEM Number ' + esc(no) + '</strong> is the Cross Ref No. plugdetails has ' + lines.length + ' OEM numbers for this ' + foundBy
@@ -18667,10 +18776,8 @@
         note(no);
         showOemUsed();
       }
-      note('');
-      await opened;
-      // Meanwhile a plug was picked, or another vehicle is here.
-      if (token === famToken && root.isConnected && oemAsk) ask();
+      note(stored);
+      if (now) ask();
     }
     crossEl.addEventListener('change', function () {
       if (read('crossrefno')) { oemAsk = false; heldBoxes = null; }
@@ -18878,19 +18985,16 @@
     }
 
     // ---- a stored record onto the form ----
-    // Edit's Wholesale Price; an empty one shows n/a, as in Edit all.
-    function writeWholesale(r){
-      if (isEdit) write('wholesaleprice', pmNotesEmpty(r.wholesaleprice) ? PM_NA : String(r.wholesaleprice));
-    }
     async function loadRecord(r, asSaved){
       recordKey = vehicleKey(r.vin, r.vfamref);
       STAGES[0].columns.concat(PM_STAGE3_TYPED, PM_AUTOPLUS).forEach(function (k) {
         write(k, r[k] == null ? '' : String(r[k]));
       });
+      // None stored shows as No, as the record list has it.
+      if (isEdit && !read('stock')) write('stock', 'No');
       PM_AUTOPLUS.forEach(function (k) { markAuto(k, String(r[k] || '') !== ''); });
       savedCross = r.crossrefno == null ? '' : String(r.crossrefno).trim();
       write('plugfamref', r.plugfamref ? String(r.plugfamref) : PM_PLUGFAMREF);
-      writeWholesale(r);
       yearOnFile = isEdit ? pmOwnYear(r) : String(r.vinyear || '').trim();
       putYear(yearOnFile, true, isEdit && r.vinyear_from ? r.vinyear : '');
       Object.keys(typed).forEach(function (k) { delete typed[k]; });
@@ -19011,7 +19115,7 @@
       const sent = snapshot(n);
       const stageLine = n === PM_PLUG_STAGE ? pickedLine() : null;
       const fields = stageLine ? Object.assign(stageValues(n), { famline_id: stageLine.id }) : stageValues(n);
-      const payload = { stage: STAGES[n - 1].send || n, id: recordId || 0, fields: fields };
+      const payload = { stage: n, id: recordId || 0, fields: fields };
       if (n === PM_PLUG_STAGE && handPlug) fields.by_hand = 1;
       if (isEdit) {
         payload.edit = true;
@@ -19432,7 +19536,7 @@
       loadRecord(rec, isEdit);
     }
     openTo(openStage);
-    if (rec && isEdit) opened = suppAsk(true).catch(function () {});
+    if (rec && isEdit) suppAsk(true).catch(function () {});
     if (!isDup) setTimeout(function () { if (root.isConnected) pmPrefetchTypes(true); }, 900);
 
     return function close(){
@@ -19737,6 +19841,7 @@
   }
 
   function initMaytSection(){
+    const { recordPickerModal } = screenPops();
     const vinInput = document.getElementById('mayt-search-vin');
     const vfamInput = document.getElementById('mayt-search-vfam');
     const searchBtn = document.getElementById('mayt-search-btn');
@@ -20414,6 +20519,7 @@
     const text = trimYearsText(r.years);
     const n = r.years.length;
     for (;;) {
+      if (!onModule('mayt')) return false;
       if (!(await suppYearsModal(r, { name: 'MAYT', noun: 'line', question: 'Add the new years to this VIN?', button: 'Add',
         said: suppSaid(r.set, MAYT_SUPP_LABELS, 'VIN, VFAM, VFAM Ref, Make, Model and Module Sub') }))) return false;
       const yes = await confirmModal({
@@ -20429,6 +20535,7 @@
   // `later`, for Create to lay out. Resolves { taken, later }.
   async function maytSuppAsk(list, keepYears){
     const out = { taken: [], later: [] };
+    if (!onModule('mayt')) return out;
     // Gen From–To alone, with years to add: the years question is enough.
     const values = list.map(function (r) {
       const set = Object.assign({}, r.set);
@@ -20472,6 +20579,7 @@
   // lays out only the records that have them (a VIN at Refs 11 and 12 with
   // only 11 complete shows 11's lines).
   function initMaytCreate(vinInput, vfamInput, searchBtn, clearBtn){
+    const { recordPickerModal, vfamPickModal, Toast } = screenPops();
     const picked = document.getElementById('mayt-picked');
     const note = document.getElementById('mayt-create-note');
     const spanEl = document.getElementById('mayt-span-banner');
@@ -20918,6 +21026,7 @@
   }
 
   function initEditSupplementarySection(){
+    const { confirmModal, recordPickerModal } = screenPops();
     const vinInput = document.getElementById('edit-search-vin-input');
     const vfamInput = document.getElementById('edit-search-vfam-input');
     const searchBtn = document.getElementById('edit-search-btn');
@@ -23374,6 +23483,7 @@
   }
 
   function initViewSupplementarySection(){
+    const { recordPickerModal } = screenPops();
     const vinInput = document.getElementById('view-search-vin-input');
     const vfamInput = document.getElementById('view-search-vfam-input');
     const searchBtn = document.getElementById('view-search-btn');
@@ -26249,6 +26359,7 @@
   }
 
   function initDuplicateSection(){
+    const { confirmModal, recordPickerModal, numberPromptModal } = screenPops();
     const vinInput = document.getElementById('dup-search-vin-input');
     const vfamInput = document.getElementById('dup-search-vfam-input');
     const searchBtn = document.getElementById('dup-search-btn');
@@ -28951,6 +29062,7 @@
   }
 
   function initIncInput(){
+    const { incSaveAsk } = screenPops();
     const vinEl = document.getElementById('inc-vin');
     const nd = document.querySelector('.inc-input-row .inc-nd-field .inc-nd');
     const cmBox = document.getElementById('inc-comments');
@@ -29829,6 +29941,7 @@
   // Edit's pop-up, one card per set of rows that differ alike - the form's own
   // row first. Resolves the ticked cards [{ rows, fields, set }].
   async function sheetSuppPick(id, d, note){
+    if (!onModule(id)) return [];
     const labels = {};
     ['vfam', 'module', 'make', 'model', 'vinyear', 'capacity'].forEach(function (f) { labels[f] = sheetLabel(id, f); });
     const cards = d.edits.map(function (e) { return Object.assign({ note: note || '' }, e); });
@@ -29850,6 +29963,7 @@
   // opts, for Duplicate: preset (the row copied, filled in), copiedFrom (its id),
   // onSaved(rows added) instead of the "Added just now" panel.
   function initSheetForm(id, root, opts){
+    const { confirmModal, sheetAskSave, sheetFillPick } = screenPops();
     opts = opts || {};
     const ui = SHEET_UI[id];
     const box = root.querySelector('[data-sheet-form]');
@@ -30846,6 +30960,7 @@
   function feText(v){ return v === null || v === undefined ? '' : String(v); }
 
   function initSheetFind(id, root, mode){
+    const { confirmModal, sheetAskSave, numberPromptModal, sheetRowPick } = screenPops();
     const ui = SHEET_UI[id];
     const edit = mode === 'edit';
     const boxes = Array.prototype.slice.call(root.querySelectorAll('[data-by]'));
@@ -31581,6 +31696,7 @@
 
   // Create: new rows, typed in, then saved - one, or all.
   function initSheetCreate(id, root){
+    const { confirmModal, sheetAskSave } = screenPops();
     const ui = SHEET_UI[id];
     const box = root.querySelector('[data-sheet-grid]');
     const addBtn = root.querySelector('.sh-add');
@@ -31790,6 +31906,7 @@
   // user types. plugdetails (ui.by): the rows found by one column, read from the
   // server as the user types - none before that.
   function initSheetEdit(id, root){
+    const { confirmModal } = screenPops();
     const ui = SHEET_UI[id];
     const q = root.querySelector('#sh-q');
     const status = root.querySelector('.sh-status');
@@ -32847,6 +32964,7 @@
         // module sub), so cached lists are fetched fresh after any save.
         evtSource.addEventListener('record_saved', function(e) {
           clearLookupCache();
+          if (!onModule('supplementary')) return;   // its records: said on its own screens
           try {
             const data = JSON.parse(e.data);
             const savedByMe = data.payload && window.CURRENT_USERNAME && data.payload.user === window.CURRENT_USERNAME;
@@ -32885,6 +33003,7 @@
 
         evtSource.addEventListener('record_updated', function(e) {
           clearLookupCache();
+          if (!onModule('supplementary')) return;   // its records: said on its own screens
           try {
             const data = JSON.parse(e.data);
             Toast.realtime(
@@ -32968,7 +33087,14 @@
     };
   }
 
+  let moduleShown = null;
   function renderAll(){
+    // Another module: a pop-up still open belongs to the last one.
+    const showing = state.screen === 'panel' ? state.l3 : '';
+    if (moduleShown && showing !== moduleShown) {
+      document.querySelectorAll('.modal-overlay').forEach(function (o) { o.remove(); });
+    }
+    moduleShown = showing;
     renderHome();
     renderTabs2();
     renderNodes();
