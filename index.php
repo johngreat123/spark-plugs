@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/core/SecurityHeaders.php';
 require_once __DIR__ . '/core/ThreatGuard.php';
+require_once __DIR__ . '/core/SessionFiles.php';
 
 // Behind Cloudflare (BEHIND_CLOUDFLARE=1 in core/.env, off by default): the
 // visitor's own address and HTTPS, before anything reads them - the session
@@ -38,13 +39,19 @@ session_name('ATLSESSID');
 // The cookie goes to ATL's own folder only (/quickfix on the live host), not
 // to the main site sharing the domain.
 $atlSessOpts['cookie_path'] = (rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '')), '/')) . '/';
+// Signed in for SessionFiles::DAYS days, the browser closed or not (2026-12-10).
 session_start($atlSessOpts + [
+    'gc_maxlifetime'   => SessionFiles::LIFETIME,
+    'cookie_lifetime'  => SessionFiles::LIFETIME,
     'cookie_httponly'  => true,
     'cookie_samesite'  => 'Lax',
     'cookie_secure'    => SecurityHeaders::isHttps(),
     'use_strict_mode'  => true,
     'use_only_cookies' => true,
 ]);
+if (isset($atlSessOpts['save_path']) && random_int(1, 200) === 1) {
+    SessionFiles::dropGuests($atlSessDir);
+}
 
 // No PHP error text in a page on a live host, whatever php.ini says.
 if (!SecurityHeaders::isLocal()) {

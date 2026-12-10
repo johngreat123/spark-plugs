@@ -52,8 +52,10 @@ final class SecuritySettings
         // 2FA for admin and developer: off until switched on (it makes every
         // such account set up 2FA at its next sign-in).
         'require_2fa_staff'   => '0',
-        'idle_minutes'        => '15',
-        'absolute_hours'      => '8',
+        // 30 days, as long as the session itself (core/SessionFiles.php; user,
+        // 2026-12-10: signed in users must stay signed in). Were 15 and 8.
+        'idle_minutes'        => '43200',
+        'absolute_hours'      => '720',
         'bind_user_agent'     => '1',
         'bind_ip_prefix'      => '0',
         'ban_hours'           => '24',
@@ -179,8 +181,8 @@ final class SecuritySettings
 
     /** @var array<string, array{0: int, 1: int}> */
     public const RANGES = [
-        'idle_minutes'         => [5, 480],
-        'absolute_hours'       => [1, 72],
+        'idle_minutes'         => [5, 43200],
+        'absolute_hours'       => [1, 720],
         'ban_hours'            => [1, 720],
         'rate_per_minute'      => [60, 100000],
         'login_per_minute'     => [5, 1000],

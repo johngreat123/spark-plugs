@@ -15,7 +15,7 @@ declare(strict_types=1);
  * Left out, always: .env files (the database password and the keys), SQL
  * dumps (except this update's database/atl_live_update_<date>.sql), logs,
  * backups and uploads (storage/ goes as empty folders with its .htaccess;
- * this PC's storage/sessions, storage/events.json and storage/cache are
+ * this PC's storage/events.json and storage/cache are
  * cleared before zipping, and the build stops if any storage file got in),
  * doc/, database/, scripts/ (rotate-keys.php excepted), .git, editor folders,
  * archives, README.md and DOCUMENTATION.md.
@@ -184,11 +184,11 @@ if ($listOnly) {
     exit(0);
 }
 
-// Cleared before zipping (user, 2026-12-07: "when zipping clear storage
-// sessions and storage events"): this PC's session files, the old event file
-// and anything left of storage/cache. Nothing in them is shipped anyway (the
-// zip carries storage/ as empty folders); this keeps the folder clean too.
-// Signs out whoever is signed in on this PC.
+// Cleared before zipping (user, 2026-12-07): the old event file and anything
+// left of storage/cache. storage/sessions is no longer cleared (2026-12-10):
+// it signed out whoever was signed in on this PC at every build. No session
+// is shipped either way: the zip carries storage/ as empty folders, and the
+// check below stops the build if a file of it got in.
 $cleared = 0;
 $clearDir = static function (string $dir) use (&$cleared, &$clearDir): void {
     if (!is_dir($dir)) {
@@ -204,7 +204,6 @@ $clearDir = static function (string $dir) use (&$cleared, &$clearDir): void {
         }
     }
 };
-$clearDir($root . '/storage/sessions');
 $clearDir($root . '/storage/cache');
 @rmdir($root . '/storage/cache');
 foreach (['storage/events.json'] as $rel) {
@@ -212,7 +211,7 @@ foreach (['storage/events.json'] as $rel) {
         $cleared++;
     }
 }
-fwrite(STDOUT, "cleared storage/sessions, storage/events.json, storage/cache: {$cleared} file(s) removed\n");
+fwrite(STDOUT, "cleared storage/events.json, storage/cache: {$cleared} file(s) removed\n");
 
 if (!is_dir($outDir)) {
     mkdir($outDir, 0775, true);

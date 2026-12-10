@@ -222,14 +222,18 @@ final class SessionRegistry
         }
     }
 
-    /** Ended or long-idle rows older than 30 days serve no one. */
+    /**
+     * Ended or long-idle rows, kept 60 days: longer than a session lives
+     * (SessionFiles::DAYS), or a session ended from elsewhere would find no
+     * row and be taken for a new one by isRevoked().
+     */
     private static function prune(int $userId): void
     {
         try {
             self::pdo()->prepare(
                 'DELETE FROM `5_priv_user_sessions`
-                 WHERE `user_id` = :uid AND `created_at` < DATE_SUB(NOW(), INTERVAL 30 DAY)
-                   AND (`revoked_at` IS NOT NULL OR `last_seen_at` < DATE_SUB(NOW(), INTERVAL 1 DAY))'
+                 WHERE `user_id` = :uid AND `last_seen_at` < DATE_SUB(NOW(), INTERVAL 60 DAY)
+                   AND (`revoked_at` IS NULL OR `revoked_at` < DATE_SUB(NOW(), INTERVAL 60 DAY))'
             )->execute(['uid' => $userId]);
         } catch (\Throwable $e) {
             // Housekeeping only.
