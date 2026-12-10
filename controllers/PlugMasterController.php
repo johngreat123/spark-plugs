@@ -94,6 +94,12 @@ final class PlugMasterController
             (int) ($_GET['offset'] ?? 0), (string) ($_GET['distinct'] ?? '') === '1'));
     }
 
+    /** Stage 2 on Create, a VIN plugdetails does not have: the details of an OEM No pasted or typed. */
+    public function oemLookup(): void
+    {
+        $this->json($this->plugs->oemLookup((string) ($_GET['oem'] ?? '')));
+    }
+
     /** Stage 3: the apref row of a Cross Ref No, and the fields it fills. */
     public function autoplus(): void
     {

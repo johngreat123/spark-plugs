@@ -1185,11 +1185,15 @@ final class PlugMaster
         $plugCode = preg_match('/^(?:NGK|DENSO|DEN)(.{2,})$/', $code, $mk) === 1 ? $mk[1] : $code;
         // Not in plugdetails by VIN, VFAM or OEM No ($fromOems): a Lookup Type chosen
         // lists the OEMS table's column, when the server has it. Otherwise plugdetails.
+        // A value typed that the OEMS table does not have is then looked for in
+        // plugdetails (user, 2026-12-10): each different row once, one page.
+        $once = false;
         if ($one && $fromOems) {
-            $fromOems = $this->oemsSearch($code, $by, $max, $offset, $distinct);
-            if ($fromOems !== null) {
-                return $fromOems;
+            $oems = $this->oemsSearch($code, $by, $max, $offset, $distinct);
+            if ($oems !== null && ($oems['match'] || $code === '' || $offset > 0)) {
+                return $oems;
             }
+            $once = $oems !== null;
         }
         try {
             // Each column under the name this server's plugdetails spells it
@@ -1229,7 +1233,7 @@ final class PlugMaster
                 $params = array_merge($findParams, $rankParams);
                 $order = $rank . ', ' . $order;
             }
-            $rows = $this->famlineWhere($where, $params, false, $max + 1, $order, $one, $offset);
+            $rows = $this->famlineWhere($where, $params, false, $max + 1, $order, $one && !$once, $offset);
         } catch (\Throwable $e) {
             Debug::record(__METHOD__, $e);
             return $none + ['error' => self::famProblem($e)];
@@ -1241,7 +1245,71 @@ final class PlugMaster
             'step'  => 'oem',
             'lines' => array_map([self::class, 'famlineLine'], $shown),
             'more'  => $more,
-        ] + ($one ? ['offset' => $offset, 'next' => $more && $offset + $max <= self::FAMLINE_MAX_OFFSET ? $offset + $max : null] : []);
+        ] + ($one ? ['offset' => $offset, 'next' => $more && !$once && $offset + $max <= self::FAMLINE_MAX_OFFSET ? $offset + $max : null] : []);
+    }
+
+    /**
+     * Stage 2's one box on Create for a VIN plugdetails does not have (user,
+     * 2026-12-10): an OEM No pasted or typed. `lines`: plugdetails' rows of
+     * exactly that OEM No (capitals, spaces and hyphens aside), each different
+     * set of details once - 198 of the 1,460 numbers have more than one, and
+     * the form asks which. `matches`: the OEM numbers holding what is typed,
+     * each once, the closest first; with nothing typed, the first ones.
+     * `oems`: the OEMS table has the number, whether or not plugdetails does.
+     *
+     * @return array<string, mixed>
+     */
+    public function oemLookup(string $oem): array
+    {
+        $code = VinDetail::searchCode(mb_substr($oem, 0, self::TEXT_MAX));
+        $out = ['lines' => [], 'matches' => [], 'more' => false, 'oems' => false];
+        try {
+            $col = $this->famCol('oem_no');
+            $plugs = [];
+            foreach (array_keys(self::FAMLINE_PLUGS) as $c) {
+                if (isset($this->famColumns()[self::famKey($c)])) {
+                    $plugs[] = 'TRIM(`' . $this->famCol($c) . "`) <> ''";
+                }
+            }
+            if ($plugs === [] || !isset($this->famColumns()['oemno'])) {
+                return $out + ['error' => 'plugdetails has no OEM No or plug column.'];
+            }
+            if ($code !== '') {
+                [$where, $params] = $this->famMatch($col, [$code]);
+                $out['lines'] = array_map([self::class, 'famlineLine'], $this->famlineWhere($where, $params, true, 2000));
+            }
+            $where = "`{$col}` <> '' AND (" . implode(' OR ', $plugs) . ')';
+            $order = "`{$col}`";
+            $params = [];
+            if ($code !== '') {
+                [$find, $rank, $findParams, $rankParams] = self::rankSql([$col], [$code]);
+                $where = "({$find}) AND {$where}";
+                $order = "MIN({$rank}), {$order}";
+                $params = array_merge($findParams, $rankParams);
+            }
+            $stmt = $this->db->pdo->prepare("SELECT `{$col}` FROM `" . self::FAMLINE_TABLE . "` WHERE {$where} GROUP BY `{$col}` ORDER BY {$order} LIMIT " . (self::FAMLINE_PAGE + 1));
+            $stmt->execute($params);
+            $found = array_values(array_unique(array_filter(array_map(
+                static fn ($v): string => trim(self::cleanFamValue((string) $v)),
+                $stmt->fetchAll(\PDO::FETCH_COLUMN)
+            ), static fn (string $v): bool => $v !== '')));
+            $out['more'] = count($found) > self::FAMLINE_PAGE;
+            $out['matches'] = array_slice($found, 0, self::FAMLINE_PAGE);
+        } catch (\Throwable $e) {
+            Debug::record(__METHOD__, $e);
+            return $out + ['error' => self::famProblem($e)];
+        }
+        if ($code !== '' && $out['lines'] === []) {
+            try {
+                [$where, $params] = [VinDetail::searchCodeSql('oem_no') . ' = ?', [$code]];
+                $stmt = $this->db->pdo->prepare('SELECT 1 FROM `' . self::OEMS_TABLE . "` WHERE {$where} LIMIT 1");
+                $stmt->execute($params);
+                $out['oems'] = $stmt->fetchColumn() !== false;
+            } catch (\Throwable $e) {
+                $out['oems'] = false;   // no OEMS table here
+            }
+        }
+        return $out;
     }
 
     /**
@@ -2709,6 +2777,11 @@ final class PlugMaster
         if ($stage === 1 && self::code($mine['vin']) === '') {
             return $fail('Enter the VIN before saving Stage 1.');
         }
+        // Create, a vehicle 3v_supplementary has no year for: the VIN Year typed.
+        $typedYear = $stage === 1 && $edit === null ? trim((string) ($data['vinyear'] ?? '')) : '';
+        if ($typedYear !== '' && preg_match('/^(19|20)\d{2}$/', $typedYear) !== 1) {
+            return $fail('VIN Year must be a 4-digit year, such as 2015.');
+        }
         // Edit, a record that never had a plug: its other boxes are saved without one.
         $noPlugYet = $edit !== null && $current !== null && trim((string) ($current['crossrefno'] ?? '')) === '';
         if ($stage === 2 && trim($mine['crossrefno']) === '' && !$noPlugYet) {
@@ -2721,6 +2794,10 @@ final class PlugMaster
         $prep = $this->prepare($mine, $current, $edit === null ? null : array_values((array) ($edit['manual'] ?? [])), $edit === null ? $typed : []);
         if ($prep['error'] !== null) {
             return $fail($prep['error']);
+        }
+        // Supplementary's year, when it has one, is the one kept.
+        if ($typedYear !== '' && trim((string) ($prep['fields']['vinyear'] ?? '')) === '') {
+            $prep['fields']['vinyear'] = $typedYear;
         }
         $sync = $edit !== null && $stage === 1 ? (array) ($edit['sync'] ?? []) : [];
         $vin = (string) ($prep['fields']['vin'] ?? '');

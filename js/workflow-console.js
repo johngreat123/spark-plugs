@@ -13437,7 +13437,7 @@
   const PM_PLUGFAMREF = '101';
   const PM_STAGES = [
     { n: 1, title: 'Vehicle',
-      note: 'Type or paste a VIN or VFAM — on Create, choose the 3V_supplementary record it matches and the rest fills in.',
+      note: 'Type or paste a VIN or VFAM — on Create, choose the 3V_supplementary record it matches and the rest fills in. A VIN that is not there: type the details.',
       fields: ['vin', 'plugfamref', 'vehiclemake', 'model', 'vfam', 'vfamlen', 'vfamref', 'proqty', 'vinyear', 'partgenfr', 'partgento'],
       columns: ['vin', 'vehiclemake', 'model', 'vfam', 'vfamlen', 'vfamref', 'proqty', 'partgenfr', 'partgento'] },
     // The former Stage 3 (Autoplus) is part of this one. Left: the
@@ -13446,7 +13446,7 @@
     // pick decides, then the boxes the pick's apref row fills (Cross Ref
     // Brand to Stock, Price from 3P_priceshistory).
     { n: 2, title: 'Plug Details',
-      note: 'A VIN, VFAM or OEM number in plugdetails has its plugs in the Original OEM Number box: click it or type to pick the Cross Ref No. The apref and plugdetails boxes on the right fill in from it; type the Specific Price and Preference on the left. Not in plugdetails: choose a Lookup Type and search, or Manual to type every box.',
+      note: 'A VIN, VFAM or OEM number in plugdetails has its plugs in the Original OEM Number box: click it or type to pick the Cross Ref No. The apref and plugdetails boxes on the right fill in from it; type the Specific Price and Preference on the left. Not in plugdetails: paste or type the OEM No and its details fill in, or Switch to Lookup Type to search and pick the plug.',
       fields: ['vin2', 'vfam2', 'crossrefno'].concat(PM_STAGE3_TYPED,
         PM_FAMLINE.filter(function (k) { return PM_SIZES.indexOf(k) === -1; }), PM_PICKED, PM_AUTOPLUS, PM_SIZES),
       columns: PM_FAMLINE.concat(['crossrefno'], PM_PICKED, PM_STAGE3_TYPED, PM_AUTOPLUS) }
@@ -14604,6 +14604,13 @@
   function pmFamlineSearchPath(oem, by, oems, offset, distinct){
     return '/api/plugmaster/famline-search?oem=' + encodeURIComponent(oem) + (by ? '&by=' + encodeURIComponent(by) : '')
       + (oems ? '&src=oems' : '') + (offset > 0 ? '&offset=' + Number(offset) : '') + (distinct ? '&distinct=1' : '');
+  }
+  // Stage 2's one box for a VIN plugdetails does not have (PlugMaster::oemLookup()):
+  // { lines, matches, more, oems }, undefined when the server was not reached.
+  async function pmOemLookup(oem){
+    const d = await pmGetKept('/api/plugmaster/oem-lookup?oem=' + encodeURIComponent(String(oem || '').trim()));
+    pmFamlineProblem(d);
+    return d || undefined;
   }
   // The offset of a Lookup Type answer's next page, or null.
   function pmNextPage(d){
@@ -17301,7 +17308,21 @@
       const year = String(v == null ? '' : v).trim();
       write('vinyear', year);
       const box = $('#pmc-f-vinyear');
-      if (box) box.placeholder = looked && !year && read('vin') ? (waiting ? waiting + ' in Supplementary' : 'None in Supplementary') : '';
+      const none = looked && !year && read('vin') !== '';
+      if (box) box.placeholder = !none ? '' : isCreate ? 'Type the year' : waiting ? waiting + ' in Supplementary' : 'None in Supplementary';
+      // Create, a vehicle Supplementary has no year for (a VIN that is not
+      // there): the year is typed (user, 2026-12-10).
+      if (box && isCreate) {
+        box.readOnly = !none;
+        box.tabIndex = none ? 0 : -1;
+        box.maxLength = 4;
+        box.inputMode = 'numeric';
+        box.classList.toggle('field-auto', !none);
+      }
+    }
+    function typedYear(){
+      const box = $('#pmc-f-vinyear');
+      return isCreate && box && !box.readOnly ? read('vinyear') : '';
     }
     async function showYear(){
       const vin = read('vin');
@@ -17312,6 +17333,7 @@
         + '&vfam=' + encodeURIComponent(read('vfam')));
       if (token !== yearToken || !root.isConnected) return;
       const own = isEdit && recordId && vehicleKey(vin, read('vfamref')) === recordKey;
+      if (typedYear()) return;   // typed while this was on its way
       putYear(d && !own ? d.vinyear : '', !!d, d && own ? d.vinyear : '');
     }
     // Another VFAM or VFAM Ref typed, or picked: its year.
@@ -17447,9 +17469,22 @@
         return;
       }
       if (!d.matches.length) {
+        // What another VIN filled in is not this one's; what was typed stays.
+        if (isCreate) {
+          PM_FROM_SUPP.forEach(function (k) {
+            const wrap = $('#pmc-wrap-' + k);
+            if (wrap && wrap.classList.contains('pm-auto')) { write(k, ''); markAuto(k, false); }
+          });
+          if (!typedYear()) putYear('', true);
+          if (vin.length === 17) {
+            setNote(1, '<strong>New VIN ' + esc(vin) + '</strong>: not in 3V_supplementary, nor is a VFAM it starts with. Type the vehicle details, then Save Stage 1. VFAMLEN fills in from the VFAM.');
+            changed(1);
+            return;
+          }
+        }
         // Create also looked for the VFAM the VIN starts with (PlugMaster::familyOfVin()).
         setNote(1, 'No 3V_supplementary record matches VIN <strong>' + esc(vin) + '</strong>'
-          + (isCreate && vin.length === 17 ? ', nor a VFAM it starts with' : '') + '. Check the VIN, or type the vehicle details in.', true);
+          + '. Check the VIN, or type the vehicle details in.', true);
         return;
       }
       // Create asks even about one match: it may be another vehicle sharing
@@ -17474,10 +17509,11 @@
       const recs = '<strong>' + matches.length + ' 3V_supplementary record' + (matches.length === 1 ? '' : 's') + '</strong>';
       setNote(1, (family
         ? '<strong>VIN ' + esc(vin) + ' is not in 3V_supplementary.</strong> Its VFAM <strong>' + esc(family) + '</strong> is (' + recs + ') — '
-          + '<button type="button" class="pm-link-btn" id="pmc-rechoose">choose one</button> for the vehicle details; the VIN stays ' + esc(vin) + '.'
+          + '<button type="button" class="pm-link-btn" id="pmc-rechoose">choose one</button> for the vehicle details, or type them in yourself; the VIN stays ' + esc(vin) + '.'
         : recs + ' match ' + esc(vin) + ' — <button type="button" class="pm-link-btn" id="pmc-rechoose">choose one</button>.'));
       const again = $('#pmc-rechoose');
       if (again) again.addEventListener('click', function () { chooseVinMatch(vin, matches); });
+      if (family && !read('vinyear')) putYear('', true);
       // Stage 2's plugdetails plugs for the vehicles on offer, read while one is
       // chosen, so they are there when it is picked.
       if (isCreate) matches.slice(0, 8).forEach(function (m) { pmPrefetchFamline(pmBareVin(m.vin), m.vfam); });
@@ -17645,6 +17681,148 @@
     // show in edit"). On Create a VIN plugdetails has lists its own plugs,
     // with no Switch to manual; a VIN it does not have still gets the
     // Lookup Type boxes (needBy()).
+    // Create, a VIN plugdetails does not have (user, 2026-12-10): one box, where
+    // an OEM No pasted or typed is looked up in plugdetails and fills the boxes
+    // on the right; the switch shows the two boxes instead - Lookup Type and
+    // Search Value - where the row picked opens its plugs in the pop-up.
+    // oemForm: the form is on one of the two; single: on the one box.
+    let oemForm = false;
+    let single = false;
+    let pasted = false;      // the box's text was pasted: an exact OEM No is taken at once
+    let lastLookup = null;   // the one box's last answer
+    let ownKeep = null;      // the vehicle's own rows, while a pasted OEM No's are listed
+    function showSingle(on, focus){
+      oemForm = true;
+      const line = pickedLine();
+      single = on;
+      closeSuggest();
+      needBy(!on);
+      noMatch = '';
+      byNote = '';
+      // The plug in force stays until another is picked.
+      vinLines = on && line ? [line] : [];
+      oemQ.value = on ? read('crossrefno') : '';
+      oemShown = oemQ.value;
+      if (on) oemQ.placeholder = 'Paste or type the OEM No';
+      manualBar.hidden = false;
+      manualOn.hidden = !on;
+      manualOff.hidden = on;
+      manualOn.querySelector('span').textContent = 'Switch to Lookup Type';
+      manualOff.querySelector('span').textContent = 'Back to OEM No';
+      manualOff.title = 'Back to the one OEM No box';
+      showOemUsed();
+      famNote = on
+        ? 'This VIN is not in plugdetails. <strong>Paste or type the OEM No</strong> and its details fill in, or switch to Lookup Type to search and pick the plug.'
+        : '<strong>Lookup Type.</strong> Choose one and pick a row, then the plug — or Manual, to type every box.';
+      setNote(PM_PLUG_STAGE, famNote);
+      if (focus) (on ? oemQ : oemBy).focus();
+    }
+    async function searchSingle(q){
+      const token = ++oemToken;
+      oemBusy = true;
+      if (oemList.hidden && document.activeElement === oemQ) paintSuggest('Loading…');
+      const d = await pmOemLookup(q);
+      if (token !== oemToken || !root.isConnected) return;
+      oemBusy = false;
+      if (!d || d.error) {
+        closeSuggest();
+        oemMsg.textContent = (d && d.error) || 'The search could not reach the server. Try again.';
+        return;
+      }
+      lastLookup = { q: q, oems: !!d.oems };
+      const away = document.activeElement !== oemQ;
+      const settle = pasted || wantTyped || away;
+      pasted = false;
+      wantTyped = false;
+      if (d.lines.length && settle) { takeOem(q); return; }
+      if (!d.matches.length) {
+        closeSuggest();
+        if (!q) { oemMsg.textContent = 'plugdetails has no OEM numbers.'; return; }
+        noMatch = q;
+        if (settle) keepTyped(q);
+        else oemMsg.textContent = 'Not in plugdetails. Press Enter to keep it as typed.';
+        return;
+      }
+      if (away) {
+        closeSuggest();
+        oemMsg.textContent = 'Not picked yet: click the box and choose a row.';
+        return;
+      }
+      oemMsg.textContent = '';
+      sgPlugs = [];
+      sgLines = d.matches.map(function (v) { return { oem_no: v }; });
+      sgMore = !!d.more;
+      sgNext = null;
+      sgAt = -1;
+      paintSuggest();
+      oemList.scrollTop = 0;
+      exactFirst(q);
+    }
+    // The OEM No pasted, or picked from the list: its plugdetails row fills the
+    // boxes. One with several different sets of details asks which.
+    async function takeOem(no){
+      closeSuggest();
+      const token = oemToken;
+      oemQ.value = String(no).trim();
+      oemShown = oemQ.value;   // leaving the box for the pop-up settles nothing
+      const d = await pmOemLookup(no);
+      if (token !== oemToken || !root.isConnected) return;
+      if (!d || !d.lines || !d.lines.length) {
+        oemShown = '';
+        oemMsg.textContent = d ? 'That OEM No has no plugs in plugdetails.' : 'The search could not reach the server. Try again.';
+        return;
+      }
+      let line = d.lines[0];
+      if (d.lines.length > 1) {
+        const plugIn = function (col) { return { text: function (r) { const p = (r.line.plugs || []).find(function (o) { return o.column === col; }); return p ? p.value : ''; } }; };
+        const own = function (k) { return { text: function (r) { return r.line.fields[k]; } }; };
+        // Only what differs needs telling apart, after the maker and the plugs.
+        const differs = function (k) { return d.lines.some(function (l) { return String(l.fields[k]) !== String(d.lines[0].fields[k]); }); };
+        const pick = await pmPickModal({
+          title: 'Which details for OEM No ' + esc(line.oem_no) + '?',
+          message: 'plugdetails has <strong>' + d.lines.length + ' different sets of details</strong> for this OEM No. Pick the one for this vehicle.',
+          columns: [Object.assign({ key: 'vehicle', label: 'Seen on' }), Object.assign({ key: 'man', label: 'OEM Manufacturer' }, own('oemman')),
+            Object.assign({ key: 'mno', label: 'OEM Man No', mono: true }, own('oemmanno')),
+            Object.assign({ key: 'ngk', label: 'NGK OEM', mono: true }, plugIn('plug_ngk_oem')),
+            Object.assign({ key: 'den', label: 'Denso OEM', mono: true }, plugIn('plug_denso_oem')),
+            Object.assign({ key: 'ix', label: 'Iridium IX', mono: true }, plugIn('plug_ngk_IridiumIX'))]
+            .concat(['mileage'].concat(PM_SIZES).filter(differs).map(function (k) { return Object.assign({ key: k, label: PM_LABELS[k] || k }, own(k)); })),
+          rows: d.lines.map(function (l) { return { vehicle: l.vehicle, line: l }; })
+        });
+        if (token !== oemToken || !root.isConnected) return;
+        if (!pick) {
+          // The box shows the number still in force, which is what would be saved.
+          oemQ.value = read('crossrefno');
+          oemShown = oemQ.value;
+          oemMsg.textContent = 'Nothing picked' + (oemShown ? ', ' + oemShown + ' is kept' : '') + '. Paste the OEM No again to choose.';
+          return;
+        }
+        line = pick.line;
+      }
+      const oem = String(line.oem_no).trim();
+      oemPick = '';
+      if (!single && !ownKeep) ownKeep = vinLines;
+      vinLines = [line];
+      pickPlug({ line: line, option: { value: oem, part: '', own: false, column: 'oem_no' } });
+      famNote = '<strong>OEM No ' + esc(oem) + '</strong> found in plugdetails; its details are filled in, and it is the Cross Ref No. '
+        + 'To use one of its plugs instead, click the box and pick one: the apref boxes fill in from it.';
+      setNote(PM_PLUG_STAGE, famNote);
+      showOemUsed();
+    }
+    // A number plugdetails does not have, kept.
+    function keepTyped(q){
+      if (!single) { useTyped(q); return; }
+      vinLines = [];
+      // A new vehicle: what the last OEM No filled in is not this one's.
+      heldBoxes = null;
+      PLUG_BOXES.forEach(function (k) { if (!typed[k]) { write(k, ''); markAuto(k, false); } });
+      const real = lastLookup && lastLookup.q === q && lastLookup.oems;
+      if (real) useOemsNumber(q);
+      else useTyped(q);
+      famNote = '<strong>' + esc(q) + ' is not in plugdetails</strong>, so nothing was filled in. It is kept as the Cross Ref No'
+        + (real ? ' and the OEM No' : '') + '. Check the number, or type the other boxes yourself.';
+      setNote(PM_PLUG_STAGE, famNote, true);
+    }
     function showManualBar(on){
       manualBar.hidden = !on || !isEdit;
       manualOn.hidden = manual;
@@ -17792,8 +17970,8 @@
       // The VIN's plugs, listed at once.
       oemQ.focus();
     }
-    manualOn.addEventListener('click', startManual);
-    manualOff.addEventListener('click', endManual);
+    manualOn.addEventListener('click', function () { if (oemForm) showSingle(false, true); else startManual(); });
+    manualOff.addEventListener('click', function () { if (oemForm) showSingle(true, true); else endManual(); });
     function pickedLine(){ return pmPickedLine(fam, crossEl); }
     function clearAuto(){ PM_AUTO.forEach(function (k) { write(k, ''); markAuto(k, false); }); }
     // Above the lookup: the vehicle's OEM numbers, or the one picked or typed.
@@ -17916,6 +18094,10 @@
       noMatch = '';
       byNote = '';
       manual = false;
+      oemForm = false;
+      single = false;
+      pasted = false;
+      ownKeep = null;
       vinKeep = [];
       showManualBar(false);
       needBy(false);
@@ -18036,6 +18218,7 @@
     function sgCount(){ return sgPlugs.length || sgLines.length; }
     function pickAt(i){
       if (sgPlugs.length) pickPlug(sgPlugs[i]);
+      else if (single) takeOem(sgLines[i].oem_no);
       else pickFound(sgLines[i]);
     }
     function moveSuggest(step){
@@ -18106,6 +18289,15 @@
       clearTimeout(oemTimer);
       oemTimer = 0;
       if (vinLines.length && listPlugs(q)) return;
+      if (single) { searchSingle(q); return; }
+      // Create, a vehicle plugdetails has: another OEM No pasted is taken too.
+      if (pasted) {
+        pasted = false;
+        const at = ++oemToken;
+        const d = await pmOemLookup(q);
+        if (at !== oemToken || !root.isConnected) return;
+        if (d && d.lines && d.lines.length) { takeOem(q); return; }
+      }
       if (!pmPlain(q) && !searchBy) {
         closeSuggest();
         oemMsg.textContent = 'Type an OEM number or a plug.';
@@ -18426,7 +18618,7 @@
     }
     oemQ.addEventListener('focus', openSuggest);
     oemQ.addEventListener('click', openSuggest);
-    oemQ.addEventListener('input', function () {
+    oemQ.addEventListener('input', function (e) {
       // A search on its way is for older letters: its answer must not cancel
       // this one, or Enter finds nothing to keep.
       oemToken++;
@@ -18436,6 +18628,10 @@
       noMatch = '';
       wantTyped = false;
       if (hand) { handNumber(); return; }
+      pasted = isCreate && !searchBy && /^insertFrom(Paste|Drop)/.test(e.inputType || '') && oemQ.value.trim() !== '';
+      // The one box emptied: the next number is another OEM No's.
+      if (single && !oemQ.value.trim()) vinLines = [];
+      else if (ownKeep && !oemQ.value.trim()) { vinLines = ownKeep; ownKeep = null; }
       // Rows in hand are listed with the letter just typed; only a question
       // for the server waits for a pause in the typing.
       if (answersNow(oemQ.value.trim())) searchOem();
@@ -18449,7 +18645,7 @@
     oemQ.addEventListener('blur', function (e) {
       const q = oemQ.value.trim();
       if (hand || !q || q === oemShown || e.relatedTarget === oemBy) return;
-      if (q === noMatch) useTyped(q);
+      if (q === noMatch) keepTyped(q);
       else searchOem();
     });
     // A click in the list leaves the focus in the box: it is not leaving the
@@ -18480,7 +18676,7 @@
         }
         if (sgAt >= 0) pickAt(sgAt);
         else if (sgCount() === 1) pickAt(0);
-        else if (noMatch && noMatch === oemQ.value.trim()) useTyped(noMatch);
+        else if (noMatch && noMatch === oemQ.value.trim()) keepTyped(noMatch);
         else if (isEdit && oemShown && oemShown === oemQ.value.trim()) saveSectionNow(PM_PLUG_STAGE);
         else openSuggest();
       } else if (e.key === 'Escape' && !oemList.hidden) {
@@ -18625,6 +18821,8 @@
           // Picked by NGK or Denso OEM Lookup: opens with that type.
           if (oem) presetLookupType(oem, token, false);
           else if (cross) startHand(true);   // by hand, with no OEM No
+        } else if (isCreate) {
+          showSingle(true, false);
         } else {
           showOemUsed();
           byNote = byNeeded ? 'plugdetails has no OEM number for VIN <strong>' + esc(vin) + '</strong>. Choose a Lookup Type and pick a row, or Manual to type every box.' : '';
@@ -19059,6 +19257,7 @@
           ? 'VIN ' + vinTaken + ' is already in Plug Master — pick a VFAM Ref without a record (Use this), or edit the existing one.'
           : 'VIN already exists — VIN ' + vinTaken + ' at VFAM Ref ' + read('vfamref') + ' is already in Plug Master. Edit that record instead.';
       }
+      if (n === 1 && typedYear() && !/^(19|20)\d{2}$/.test(typedYear())) return 'VIN Year must be a 4-digit year, such as 2015.';
       if (n === PM_PLUG_STAGE) return plugStageProblem();
       return '';
     }
@@ -19072,6 +19271,7 @@
       if (hand) return 'Type the number in the box beside Manual before saving Stage 2.';
       const vin = read('vin' + PM_PLUG_STAGE) || read('vin');
       if (famVin && famVin.split('|')[0] === pmCode(vin) && !fam) {
+        if (single) return 'Paste or type the OEM No, and pick it from the list, before saving Stage 2.';
         return 'VIN ' + famVin.split('|')[0] + ' is not in plugdetails — choose a Lookup Type and pick a plug, or Manual to type it.';
       }
       return 'Pick a plug in the Original OEM Number box before saving Stage 2.';
@@ -19135,6 +19335,7 @@
       const fields = stageLine ? Object.assign(stageValues(n), { famline_id: stageLine.id }) : stageValues(n);
       const payload = { stage: n, id: recordId || 0, fields: fields };
       if (n === PM_PLUG_STAGE && handPlug) fields.by_hand = 1;
+      if (n === 1 && typedYear()) fields.vinyear = typedYear();
       if (isEdit) {
         payload.edit = true;
         payload.typed = typedNow;

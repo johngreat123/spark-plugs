@@ -363,6 +363,10 @@ switch ($route) {
         (new PlugMasterController())->famlineSearch();
         break;
 
+    case '/api/plugmaster/oem-lookup':
+        (new PlugMasterController())->oemLookup();
+        break;
+
     case '/api/plugmaster/autoplus':
         (new PlugMasterController())->autoplus();
         break;
