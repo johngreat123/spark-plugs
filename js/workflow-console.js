@@ -13686,7 +13686,6 @@
       const rows = lines.map(function (l, i) {
         return '<tr class="pm-sg-row' + (i === at ? ' is-on' : '') + '" data-i="' + i + '" role="option" aria-selected="' + (i === at) + '">'
           + '<td><strong>' + escHtml(valueOf(l)) + '</strong>'
-          + (l.infam === false ? '<span class="pm-sg-plugs">Not in plugdetails &mdash; no plugs</span>' : '')
           + '</td></tr>';
       }).join('');
       const foot = status || (paging ? 'Loading more…'
@@ -14969,12 +14968,16 @@
         window.addEventListener('scroll', onScroll, true);
         window.addEventListener('resize', onScroll);   // a phone's keyboard opening, too
       }
+      // Only the plug, no details under it (user, 2026-12-10). The same plug of
+      // several OEM numbers has its OEM No beside it: it fills the row's OEM No.
+      const times = {};
+      items.forEach(function (c) { if (c.option) times[pmPlain(valueOf(c))] = (times[pmPlain(valueOf(c))] || 0) + 1; });
       menu.innerHTML = (items.length ? '<table class="pm-sg-table" role="presentation"><tbody>' + items.map(function (c, i) {
-        const under = c.option ? 'OEM No ' + (c.line.oem_no || '—') + (c.line.vehicle ? ' · ' + c.line.vehicle : '')
-          : c.line.infam === false ? 'Not in plugdetails — no plugs' : '';
+        const beside = c.option && times[pmPlain(valueOf(c))] > 1 ? String(c.line.oem_no || '').trim() : '';
         return '<tr class="pm-sg-row" id="' + id + '-' + i + '" data-i="' + i + '" role="option" aria-selected="false"><td><strong>' + escHtml(valueOf(c)) + '</strong>'
-          + (under ? '<span class="pm-sg-plugs">' + escHtml(under) + '</span>' : '') + '</td></tr>';
+          + (beside ? '<span class="pm-sg-oem">' + escHtml(beside) + '</span>' : '') + '</td></tr>';
       }).join('') + '</tbody></table>' : '') + (text ? '<div class="pm-sg-foot">' + escHtml(text) + '</div>' : '');
+      menu.style.display = items.length || text ? '' : 'none';   // nothing found: nothing shown
       place();
     }
     function pick(i){
@@ -14989,7 +14992,17 @@
       const nos = pmUniqueBy(lines.filter(function (l) { return String(l.oem_no || '').trim(); }), function (l) { return l.oem_no; })
         .filter(function (l) { return pmPlain(l.oem_no).indexOf(want) !== -1; })
         .map(function (l) { return { line: l, option: { value: String(l.oem_no).trim(), part: '', own: false } }; });
-      return pmPlugChoices(lines, q).concat(nos);
+      return once(pmPlugChoices(lines, q).concat(nos));
+    }
+    // A plug in two columns of one OEM number is listed once.
+    function once(list){
+      const seen = {};
+      return list.filter(function (c) {
+        const k = pmPlain(c.line.oem_no) + '|' + pmPlain(c.option.value);
+        if (seen[k]) return false;
+        seen[k] = true;
+        return true;
+      });
     }
     // What text finds: { items, next, text, none, failed }.
     async function look(text){
@@ -15002,8 +15015,7 @@
         return {
           items: (text ? lines : pmMatchLines(lines, '', by)).map(function (l) { return { line: l, option: null }; }),
           next: pmNextPage(d), none: !lines.length,
-          text: lines.length ? '' : !text ? 'Nothing is listed in ' + PM_SEARCH_LABELS[by] + '.'
-            : 'Not in ' + PM_SEARCH_LABELS[by] + ': kept as the Cross Ref No only.'
+          text: lines.length || text ? '' : 'Nothing is listed in ' + PM_SEARCH_LABELS[by] + '.'
         };
       }
       const own = opts.own().length ? ownChoices(text) : [];
@@ -15015,17 +15027,10 @@
       if (d === undefined || d.error) return lost(d);
       const lines = d.match && Array.isArray(d.lines) ? d.lines : [];
       const byOem = lines.filter(function (l) { return pmPlain(l.oem_no).indexOf(pmPlain(q)) !== -1; });
-      const seen = {};
-      const same = pmPlugChoices(lines, q).concat(pmPlugChoices(byOem)).filter(function (c) {
-        const k = pmPlain(c.line.oem_no) + '|' + pmPlain(c.option.value);
-        if (seen[k]) return false;
-        seen[k] = true;
-        return true;
-      });
+      const same = once(pmPlugChoices(lines, q).concat(pmPlugChoices(byOem)));
       return {
         items: same.slice(0, 60), none: !same.length,
-        text: !same.length ? 'Not in plugdetails: kept as the Cross Ref No only.'
-          : d.more || same.length > 60 ? 'Keep typing to narrow them.' : ''
+        text: d.more || same.length > 60 ? 'Keep typing to narrow them.' : ''
       };
     }
     // whole: everything there is, whatever the box shows (a click in it).
@@ -15240,7 +15245,6 @@
       // Nothing to keep: apref may still have the plug.
       if (empty) applyAutoplus().then(notify);
       notify();
-      say(v + ' is not in plugdetails: kept as the Cross Ref No only, the other boxes stay as they are');
     }
     // Nothing picked: the box shows the plug the row has.
     function putBack(text){
@@ -15258,7 +15262,6 @@
       pmSelectCross(crossEl, c.option.value, c.line.oem_no);
       showPlug(inForce);
       crossEl.dispatchEvent(new Event('change', { bubbles: true }));
-      say('filled from plugdetails: ' + c.option.value + (c.line.oem_no ? ', OEM No ' + c.line.oem_no : ''));
     }
     // A Lookup Type's value: its plugs open in the pop-up, as on the single form.
     async function takeLine(line, by){
@@ -17945,17 +17948,9 @@
       oemQ.removeAttribute('aria-activedescendant');
       plugMsg();
     }
-    function plugMsg(){
-      if (hand) { oemMsg.textContent = ''; return; }
-      const cross = read('crossrefno');
-      // The vehicle's own OEM number is plugdetails', not typed.
-      const typed = !!cross && !handPlug && pmPlain(cross) === pmPlain(read('oemno'))
-        && !vinLines.concat(vinKeep).some(function (l) { return pmPlain(l.oem_no) === pmPlain(cross); });
-      // By Lookup Type the box shows what was searched, not the plug.
-      if (cross && handPlug) { oemMsg.textContent = 'Typed by hand: ' + cross; return; }
-      oemMsg.textContent = !cross || !typed && (byNeeded || cross === oemQ.value.trim()) ? ''
-        : typed ? 'Typed by hand, not from plugdetails.' : 'Plug: ' + cross;
-    }
+    // Nothing is said under the box about the plug in it (user, 2026-12-10):
+    // only what still needs doing, or went wrong.
+    function plugMsg(){ oemMsg.textContent = ''; }
     // The plugs of what plugdetails found: the Cross Ref No to pick. Six - the
     // plug columns of the OEM number in force (oemLines()). typed: only those
     // it matches; a plug typed that only another OEM number's row holds is
@@ -17996,16 +17991,12 @@
       const rows = sgPlugs.length ? plugRowsHtml() : sgLines.map(function (l, i) {
         // Every plugdetails row is listed, the same value as often as plugdetails
         // holds it, and only that value: the row's plugs open in the
-        // pop-up once it is picked. With no type chosen, the row's plugs
-        // tell its OEM number apart.
+        // pop-up once it is picked.
+        // Only the value is listed - no other details under it (user,
+        // 2026-11-16, 2026-12-10).
         const value = columnValue(l);
-        // By Lookup Type only the value is listed - no other details under it
-        // (user, 2026-11-16).
-        const under = searchBy ? ''
-          : [l.ngk_oem ? 'NGK ' + l.ngk_oem : '', l.denso_oem ? 'Denso ' + l.denso_oem : ''].filter(Boolean).join(' · ');
         return '<tr class="pm-sg-row" id="pmc-sg-' + i + '" data-i="' + i + '" role="option" aria-selected="false">'
-          + '<td><strong>' + esc(value || 'No OEM number') + '</strong>'
-          + (under ? '<span class="pm-sg-plugs">' + esc(under) + '</span>' : '') + '</td></tr>';
+          + '<td><strong>' + esc(value || 'No OEM number') + '</strong></td></tr>';
       }).join('');
       oemList.innerHTML = (rows ? '<table class="pm-sg-table" role="presentation"><tbody>' + rows + '</tbody></table>' : '')
         + (foot ? '<div class="pm-sg-foot">' + esc(foot) + '</div>' : '');
@@ -18171,8 +18162,7 @@
         if (found.error) { oemMsg.textContent = found.error; return; }
         if (!q) { oemMsg.textContent = 'Nothing is listed in ' + PM_SEARCH_LABELS[searchBy] + '.'; return; }
         noMatch = q;
-        if (wantTyped || away) useTyped(q);
-        else oemMsg.textContent = 'Not in ' + (PM_SEARCH_LABELS[searchBy] || 'plugdetails') + '. Press Enter or click away to keep "' + q + '" as the Cross Ref No.';
+        if (wantTyped || away) useTyped(q);   // else Enter or leaving the box keeps it
         return;
       }
       if (away) {
@@ -18219,8 +18209,7 @@
       oemShown = v;
       showOemUsed();
       plugMsg();
-      famNote = '<strong>' + esc(v) + '</strong> is not in plugdetails: it is saved as the Cross Ref No only. '
-        + (kept ? 'OEM No and the other boxes keep the data they had.' : 'OEM No stays empty; type it if you know it.');
+      famNote = '';
       setNote(PM_PLUG_STAGE, famNote);
       changed(PM_PLUG_STAGE);
       // Nothing to keep: apref may still have the plug.
@@ -18243,7 +18232,7 @@
       oemShown = code;
       showOemUsed();
       plugMsg();
-      famNote = 'Typed by hand: <strong>' + esc(code) + '</strong> is not in plugdetails, so only OEM No is filled.';
+      famNote = '';
       setNote(PM_PLUG_STAGE, famNote);
       changed(PM_PLUG_STAGE);
       loadAutoplus(code, false);

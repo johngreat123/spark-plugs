@@ -5567,7 +5567,7 @@ input.field-auto:not(:placeholder-shown) ~ .auto-hint { display: none; }
 .pm-sg-table{ width:100%; border-collapse:separate; border-spacing:0; }
 .pm-sg-table td{ padding:8px 12px; text-align:left; overflow-wrap:anywhere; border-top:1px solid rgba(120,100,80,0.14); }
 .pm-sg-table tbody tr:first-child td{ border-top:0; }
-.pm-sg-plugs{ display:block; margin-top:2px; font-size:12px; color:var(--text-1); }
+.pm-sg-oem{ float:right; margin-left:12px; font-size:12px; color:var(--text-1); }
 .pm-sg-row{ cursor:pointer; }
 /* Plugs only, no heading rows: the next OEM number's plugs start under a rule. */
 .pm-sg-table .pm-sg-next td{ border-top:2px solid rgba(120,100,80,0.22); }
